@@ -1,4 +1,5 @@
 include "Outline.dfy"
+include "Format.dfy"
 
 // Every way to change an outline. Each operation returns a valid document, and
 // the ones that only rearrange are proved to keep every item and its content.
@@ -6,6 +7,7 @@ module Edits {
   import opened Base
   import opened Text
   import opened Outline
+  import Format
 
   // `next` is an identifier that no item has used yet.
   datatype Doc = Doc(items: seq<Item>, next: nat)
@@ -363,11 +365,15 @@ module Edits {
     ensures Valid(r)
     ensures |r.items| == |d.items| + 1
     ensures r.items[i].text == d.items[i].text[..a] && r.items[i + 1].text == d.items[i].text[b..]
-    ensures r.items[i + 1] == d.items[i].(text := d.items[i].text[b..])
+    ensures r.items[i + 1] == d.items[i].(text := d.items[i].text[b..], meta := r.items[i + 1].meta)
+    ensures Format.MarksOf(d.items[i]) == [] ==> r.items[i + 1].meta == Format.WithMarks(d.items[i], []).meta
   {
     var x := d.items[i];
-    var d1 := SetItem(d, i, x.(text := x.text[b..]));
-    AddRows(d1, i, [Item(0, x.depth, x.text[..a], "", x.done, false, [])])
+    var m := Format.MarksOf(x);
+    var above := Format.WithMarks(Item(0, x.depth, x.text[..a], "", x.done, false, []), Format.Cut(m, 0, a));
+    var below := Format.WithMarks(x.(text := x.text[b..]), Format.Cut(m, b, |x.text|));
+    var d1 := SetItem(d, i, below);
+    AddRows(d1, i, [above])
   }
 
   function JoinNotes(a: string, b: string): (r: string)
@@ -392,8 +398,10 @@ module Edits {
     var x := s[i];
     var p := s[i - 1];
     var e := End(s, i);
-    var joined := p.(text := p.text + x.text, note := JoinNotes(p.note, x.note), collapsed := x.collapsed && e > i + 1,
-      meta := JoinMeta(p.meta, x.meta));
+    var joined := Format.WithMarks(
+      p.(text := p.text + x.text, note := JoinNotes(p.note, x.note), collapsed := x.collapsed && e > i + 1,
+         meta := JoinMeta(p.meta, x.meta)),
+      Format.Joined(Format.MarksOf(p), |p.text|, Format.MarksOf(x)));
     var d1 := SetItem(d, i - 1, joined);
     var d2 := Delete(d1, i, e);
     if e == i + 1 then d2

@@ -10,18 +10,20 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Move items with the keyboard or by dragging the bullet, select several at once, duplicate, delete.
 - Collapse and expand, zoom into any item, breadcrumbs, and the browser's back button.
 - Complete items, and hide completed ones.
-- Notes under an item, `#tags`, `@mentions` and links.
+- Bold, italic, underline, strikethrough, code, links, and highlight and text colours, for selected text or several items. Formatting is kept when text is pasted, split, joined and backed up.
+- Notes under an item. Notes have no formatting.
+- `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Search that ignores case, in Latin, Greek and Cyrillic.
 - Undo and redo for everything, including a restore.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
-- Backups are OPML files, which other outliners can open. Restoring accepts those of other outliners too.
+- Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
 
 - A calendar that collects every item with a date. See below.
 - Track time on projects, and work through timed tasks. See below.
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, sync, mirrors, boards, formatting, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+Compared to Workflowy it leaves out sharing, sync, mirrors, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
 
 ## Calendar
 
@@ -52,6 +54,7 @@ These data are metadata of the items: pairs of a key and a value, saved in backu
 | `View.dfy` | What is on screen | A row is listed exactly when no folded or hidden item contains it, or, in a search, when it matches or leads to a match |
 | `Markup.dfy`, `Opml.dfy` | Backup format | Reading a written outline gives back every item, with its text, note, state, metadata and place |
 | `Paste.dfy` | Clipboard | Pasted lines are nested exactly as their indentation shows |
+| `Format.dfy` | Styles of parts of a text | Styling a part changes that style there and nothing else. Typing keeps the styles of the text around it. The pieces that are shown add up to the text |
 | `App.dfy` | State, commands and undo | No command can make the outline invalid. Undo gives back the outline from before the last command. The cursor is always at a visible row |
 | `Dates.dfy` | Dates and times | A date or number that is written can be read back |
 | `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children |

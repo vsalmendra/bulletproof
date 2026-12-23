@@ -12,6 +12,7 @@ module App {
   import opened Edits
   import opened View
   import Paste
+  import Format
   import Opml
 
   // ----- State -----
@@ -283,8 +284,11 @@ module App {
 
   datatype Command =
     // Typing. `join` says that this continues the previous run of typing.
-    | SetText(id: nat, text: string, pos: nat, join: bool)
+    | SetText(id: nat, text: string, pos: nat, join: bool, kinds: seq<string>)
     | SetNote(id: nat, text: string, pos: nat, join: bool)
+    // Styles, as in Format.dfy, for a part of a text or for all items from x to y.
+    | Style(id: nat, a: nat, b: nat, kind: string)
+    | StyleRun(x: nat, y: nat, kind: string)
     // Keys. `a` and `b` are where the selection starts and ends in the text.
     | Enter(id: nat, a: nat, b: nat)
     | Backspace(id: nat)
@@ -417,10 +421,14 @@ module App {
     var x := s[i];
     match p
     case Nothing => a
-    case Inline(t) =>
+    case Inline(t, more) =>
       var f := Clamp(from, |x.text|);
       var e := if to < f then f else Clamp(to, |x.text|);
-      Commit(a, SetItem(d, i, x.(text := x.text[..f] + t + x.text[e..])), Caret(x.id, TextField, f + |t|), NoGroup)
+      var m := Format.MarksOf(x);
+      var x' := Format.WithMarks(x.(text := x.text[..f] + t + x.text[e..]),
+        if |more| > 0 then Format.Joined(Format.Joined(Format.Cut(m, 0, f), f, Format.Cut(more, 0, |t|)), f + |t|, Format.Cut(m, e, |x.text|))
+        else Format.Splice(m, |x.text|, f, e, |t|));
+      Commit(a, SetItem(d, i, x'), Caret(x.id, TextField, f + |t|), NoGroup)
     case Rows(items) =>
       if RootRow(a) != Some(i) && IsEmpty(s, i) then
         var d1 := Edits.Delete(d, i, i + 1);
@@ -508,7 +516,44 @@ module App {
          query := "", cursor := Caret(a.doc.items[i].id, TextField, 0))
   }
 
-  function OnType(a: State, id: nat, field: Field, text: string, pos: nat, join: bool): (r: State)
+  // A text after typing. `kinds` are the styles that were turned on or off just
+  // before, with nothing selected.
+  function Typed(x: Item, text: string, pos: nat, kinds: seq<string>): (r: Item)
+    requires CleanItem(x)
+    ensures CleanItem(r) && r.id == x.id && r.depth == x.depth && r.text == ToText(text)
+  {
+    var m := Format.MarksOf(x);
+    var x' := x.(text := ToText(text));
+    if |m| == 0 && |kinds| == 0 then Format.WithMarks(x', [])
+    else
+      var (m', p, q) := Format.Edited(m, x.text, x'.text, pos);
+      Format.WithMarks(x', if p < q then Format.ToggleAll(m', p, q, kinds) else m')
+  }
+
+  function OnStyle(a: State, i: nat, from: nat, to: nat, kind: string): (r: State)
+    requires Good(a) && i < |a.doc.items|
+    ensures Good(r)
+  {
+    var x := a.doc.items[i];
+    var x' := Format.WithMarks(x, Format.Toggle(Format.MarksOf(x), from, Clamp(to, |x.text|), kind));
+    Commit(a, SetItem(a.doc, i, x'), a.cursor, NoGroup)
+  }
+
+  // Gives several items a style, or takes it away if all of them have it.
+  function StyleRows(d: Doc, b: nat, e: nat, kind: string): (r: Doc)
+    requires Valid(d) && b < e <= |d.items|
+    ensures Valid(r)
+  {
+    var s := d.items;
+    var have := Format.GoodKind(kind) && forall k :: b <= k < e ==> Format.AllStyled(Format.MarksOf(s[k]), 0, |s[k].text|, kind);
+    d.(items := seq(|s|, k requires 0 <= k < |s| =>
+      if b <= k < e then
+        var m := Format.MarksOf(s[k]);
+        Format.WithMarks(s[k], if have then Format.Clear(m, 0, |s[k].text|, Format.Group(kind)) else Format.Apply(m, 0, |s[k].text|, kind))
+      else s[k]))
+  }
+
+  function OnType(a: State, id: nat, field: Field, text: string, pos: nat, join: bool, kinds: seq<string>): (r: State)
     requires Good(a)
     ensures Good(r)
   {
@@ -516,7 +561,7 @@ module App {
     if i == |a.doc.items| then a
     else
       var x := a.doc.items[i];
-      var x' := if field.TextField? then x.(text := ToText(text)) else x.(note := ToNote(text));
+      var x' := if field.TextField? then Typed(x, text, pos, kinds) else x.(note := ToNote(text));
       Commit(if join then a else a.(group := NoGroup), SetItem(a.doc, i, x'),
              Caret(id, field, Clamp(pos, |text|)), Typing(id, field))
   }
@@ -544,6 +589,7 @@ module App {
         else Commit(a, left, AfterDelete(a, b, e), NoGroup)
       case Duplicate(_, _) => Commit(a, Edits.Duplicate(d, b, e), Caret(d.next, TextField, 0), NoGroup)
       case ToggleDone(_, _) => Commit(a, SetDone(d, b, e, !AllDone(d.items, b, e)), a.cursor, NoGroup)
+      case StyleRun(_, _, kind) => Commit(a, StyleRows(d, b, e, kind), a.cursor, NoGroup)
       case _ => a
   }
 
@@ -564,8 +610,10 @@ module App {
   {
     var s := a.doc.items;
     match c
-    case SetText(id, text, pos, join) => OnType(a, id, TextField, text, pos, join)
-    case SetNote(id, text, pos, join) => OnType(a, id, NoteField, text, pos, join)
+    case SetText(id, text, pos, join, kinds) => OnType(a, id, TextField, text, pos, join, kinds)
+    case SetNote(id, text, pos, join) => OnType(a, id, NoteField, text, pos, join, [])
+    case Style(id, from, to, kind) => var i := IndexOf(s, id); if i < |s| then OnStyle(a, i, from, to, kind) else a
+    case StyleRun(x, y, _) => OnRun(a, c, x, y)
     case Enter(id, from, to) => var i := IndexOf(s, id); if i < |s| then OnEnter(a, i, from, to) else a
     case Backspace(id) => var i := IndexOf(s, id); if i < |s| then OnBackspace(a, i) else a
     case DeleteForward(id) => var i := IndexOf(s, id); if i < |s| then OnDeleteForward(a, i) else a
@@ -716,6 +764,19 @@ module App {
       ShiftLoose(kept, 0);
       var top := Shift(kept, 0);
       Some(Clip(Opml.Write(top), Paste.ToHtml(top), Paste.ToPlain(top)))
+  }
+
+  // A part of one text.
+  function CopyText(a: State, id: nat, from: nat, to: nat): Clip
+  {
+    var i := IndexOf(a.doc.items, id);
+    if i == |a.doc.items| then Clip("", "", "")
+    else
+      var x := a.doc.items[i];
+      var e := Clamp(to, |x.text|);
+      var f := Clamp(from, e);
+      var part := Format.WithMarks(x.(text := x.text[f..e]), Format.Cut(Format.MarksOf(x), f, e));
+      Clip("", Format.ToHtml(part), part.text)
   }
 
   // ----- When to offer a backup -----

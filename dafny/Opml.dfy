@@ -1,5 +1,6 @@
 include "Edits.dfy"
 include "Markup.dfy"
+include "Format.dfy"
 
 // The backup format. It is OPML, the format outliners use to exchange
 // outlines, so a backup can also be opened in other applications.
@@ -9,6 +10,7 @@ module Opml {
   import opened Outline
   import opened Edits
   import opened Markup
+  import Format
 
   datatype Result = Bad(why: string) | Good(items: seq<Item>)
 
@@ -96,23 +98,10 @@ module Opml {
 
   predicate Yes(a: seq<Pair>, k: string) { Attr(a, k) == "true" }
 
-  // Workflowy writes formatting as HTML inside the text. This keeps the words
-  // and leaves out the formatting.
-  function WithoutTags(s: string, i: nat): string
-    requires i <= |s|
-    decreases |s| - i
+  // Workflowy writes formatting as HTML inside the text.
+  function Words(s: string): string
   {
-    if i == |s| then ""
-    else
-      var (t, j) := Next(s, i);
-      (match t
-       case Start(name, attrs, closed) =>
-         if name in ["b", "i", "u", "s", "a", "code", "span", "strong", "em", "mention", "time"] then "" else s[i..j]
-       case Stop(name) =>
-         if name in ["b", "i", "u", "s", "a", "code", "span", "strong", "em", "mention", "time"] then "" else s[i..j]
-       case Chars(raw) => Unescape(raw)
-       case Other(raw) => raw)
-      + WithoutTags(s, j)
+    Concat(Format.FromHtml(s, 0, Format.NoText()).parts.Seq())
   }
 
   // `own` is true for files this application wrote.
@@ -121,12 +110,16 @@ module Opml {
   {
     var text := Attr(a, "text");
     var note := if Get(a, "_note").Some? then Attr(a, "_note") else Attr(a, "note");
-    Item(id, depth,
-         ToText(if own then text else WithoutTags(text, 0)),
-         ToNote(if own then note else WithoutTags(note, 0)),
-         Yes(a, "_complete") || Yes(a, "complete"),
-         Yes(a, "_collapsed") || Yes(a, "collapsed"),
-         MetaOf(a))
+    var x := Item(id, depth,
+                  ToText(text),
+                  ToNote(if own then note else Words(note)),
+                  Yes(a, "_complete") || Yes(a, "complete"),
+                  Yes(a, "_collapsed") || Yes(a, "collapsed"),
+                  MetaOf(a));
+    if own then x
+    else
+      var (words, marks) := Format.Finish(Format.FromHtml(text, 0, Format.NoText()));
+      Format.WithMarks(x.(text := words), marks)
   }
 
   // Rows numbered from zero, as the reader gives them.
