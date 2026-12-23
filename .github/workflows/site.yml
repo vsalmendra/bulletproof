@@ -23,10 +23,18 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+
+      # The commit before is main as it is now: a pull request is tested as if it
+      # were merged, and is merged as one commit.
+      - name: Check that this is the next release
+        if: github.event_name != 'workflow_dispatch'
+        run: node scripts/releases.mjs check HEAD^1
 
       - name: Install Dafny
         run: |
@@ -75,3 +83,20 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v5
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    needs: deploy
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Add the tag and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          if gh release view "v$version" > /dev/null 2>&1; then echo "v$version is there already"; exit 0; fi
+          node scripts/releases.mjs notes > "$RUNNER_TEMP/notes.md"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "$version" --notes-file "$RUNNER_TEMP/notes.md"

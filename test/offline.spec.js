@@ -109,6 +109,22 @@ test('opening it shows the newest version at once', async ({ page, site }) => {
   expect(await color(page)).toBe('3')
 })
 
+test('the version and its release notes are those of the app that is running', async ({ page, site }) => {
+  await open(page, site)
+  const version = page.locator('#crumbs .version'), first = await version.textContent()
+  await site.release('1', { 'releases.js': "export const releases = [{ version: '9.8.7', date: '2027-01-02', notes: ['Something new.'] }]" })
+  site.down = true
+  await page.goto(site.url)
+  await expect(version).toHaveText(first)
+  site.down = false
+  await page.goto(site.url)
+  await expect(version).toHaveText('9.8.7')
+  site.down = true
+  await page.goto(site.url)
+  await version.click()
+  await expect(page.getByRole('dialog')).toContainText('Something new.')
+})
+
 test('a version that is only partly online is not used', async ({ page, site }) => {
   await open(page, site)
   site.broken = true

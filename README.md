@@ -146,7 +146,9 @@ npm test              # test the generated code
 npx playwright install chromium && npm run test:browser
 ```
 
-The generated JavaScript is not committed. `.github/workflows/site.yml` checks the proofs, generates it, runs the tests, and deploys `main` to GitHub Pages. For that, set the source to "GitHub Actions" under Settings → Pages.
+Every pull request is a release with a version and release notes, and they are merged one at a time. [`CONTRIBUTING.md`](CONTRIBUTING.md) has the rules, and [`CHANGELOG.md`](CHANGELOG.md) the notes, which the app shows when you click the version next to its logo.
+
+The generated JavaScript is not committed. `.github/workflows/site.yml` checks the proofs, generates it, runs the tests, deploys `main` to GitHub Pages, and adds a GitHub release. For that, set the source to "GitHub Actions" under Settings → Pages.
 
 ## License
 
