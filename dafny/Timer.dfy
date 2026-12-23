@@ -536,6 +536,8 @@ module Timer {
     | TogglePin(id: nat)
     | SetLength(id: nat, minutes: nat)
     | ResetTimes(id: nat)
+    | SetTime(id: nat, ms: nat)                // the time of an item, with what is nested under it
+    | SetAllotted(id: nat, minutes: nat)       // 0 for the usual time
     | DropItem(id: nat)                        // an item that need not be on the page
     | OpenDay(day: nat)
     | GiveRefs(x: nat, y: nat, now: nat)       // so that mirrors can refer to the items
@@ -547,6 +549,62 @@ module Timer {
     | Unbreak
     | Tock(now: nat)
     | Write
+
+  // The time to store on row i itself so that its total becomes ms. The time of
+  // the items under it is theirs, so the total cannot be less than that.
+  function OwnTime(s: seq<Item>, i: nat, ms: nat): nat
+    requires i < |s|
+  {
+    var rest := Sum(s, MsKey(), i + 1, End(s, i));
+    if ms > rest then ms - rest else 0
+  }
+
+  // Setting the time of an item makes its total what was asked for.
+  lemma SetTimeSets(d: Doc, i: nat, ms: nat)
+    requires Valid(d) && i < |d.items| && ms >= Sum(d.items, MsKey(), i + 1, End(d.items, i))
+    ensures Total(Change1(d, PutKey(d.items[i].id, MsKey(), NatText(OwnTime(d.items, i, ms)))).items, MsKey(), i) == ms
+  {
+    var s := d.items;
+    var n := OwnTime(s, i, ms);
+    var c := PutKey(s[i].id, MsKey(), NatText(n));
+    var q := Change1(d, c).items;
+    assert IndexOf(s, s[i].id) == i;
+    assert Amount(Item1(s[i], c), MsKey()) == n by { PutAmount(s[i], MsKey(), n); }
+    TotalOf(s, q, i, n);
+  }
+
+  lemma PutAmount(x: Item, k: string, n: nat)
+    requires CleanItem(x) && Key(k)
+    ensures Amount(Item1(x, PutKey(x.id, k, NatText(n))), k) == n
+  {
+    NatRoundTrip(n);
+    assert CleanNote(NatText(n));
+  }
+
+  lemma TotalOf(s: seq<Item>, q: seq<Item>, i: nat, n: nat)
+    requires |s| == |q| && i < |s| && Amount(q[i], MsKey()) == n
+    requires forall k :: 0 <= k < |s| ==> q[k].depth == s[k].depth && (k != i ==> q[k] == s[k])
+    ensures Total(q, MsKey(), i) == n + Sum(s, MsKey(), i + 1, End(s, i))
+  {
+    SameEnd(s, q, i + 1, s[i].depth);
+    SameSum(s, q, MsKey(), i + 1, End(s, i));
+  }
+
+  lemma SameEnd(s: seq<Item>, q: seq<Item>, i: nat, d: nat)
+    requires |s| == |q| && i <= |s| && forall k :: 0 <= k < |s| ==> s[k].depth == q[k].depth
+    ensures NextAt(s, i, d) == NextAt(q, i, d)
+    decreases |s| - i
+  {
+    if i < |s| { SameEnd(s, q, i + 1, d); }
+  }
+
+  lemma SameSum(s: seq<Item>, q: seq<Item>, k: string, i: nat, j: nat)
+    requires |s| == |q| && i <= j <= |s| && forall n :: i <= n < j ==> s[n] == q[n]
+    ensures Sum(s, k, i, j) == Sum(q, k, i, j)
+    decreases j - i
+  {
+    if i < j { SameSum(s, q, k, i + 1, j); }
+  }
 
   function SetFlag(t: State, id: nat, key: string): (r: State)
     requires Good(t)
@@ -589,6 +647,8 @@ module Timer {
     case TogglePin(id) => TogglePin(Mirror.OwnId(s, id))
     case SetLength(id, n) => SetLength(Mirror.OwnId(s, id), n)
     case ResetTimes(id) => ResetTimes(Mirror.OwnId(s, id))
+    case SetTime(id, ms) => SetTime(Mirror.OwnId(s, id), ms)
+    case SetAllotted(id, n) => SetAllotted(Mirror.OwnId(s, id), n)
     case Begin(id, wall, now) => Begin(Mirror.OwnId(s, id), wall, now)
     case _ => c
   }
@@ -648,6 +708,13 @@ module Timer {
         + if i < |s| && SessionList(s) == Some(i) && SessionRow(s).Some?
           then [PutKey(s[SessionRow(s).value].id, SpentKey(), "0"), DropKey(s[SessionRow(s).value].id, LogKey())] else [])
         .(pending := 0)
+    case SetTime(id, ms) =>
+      // What was counted until now is replaced too.
+      var t := Flush(t);
+      var i := IndexOf(Items(t), id);
+      if i == |Items(t)| then t else Record(t, [PutKey(id, MsKey(), NatText(OwnTime(Items(t), i, ms)))])
+    case SetAllotted(id, n) =>
+      Record(t, [if n == 0 then DropKey(id, AllottedKey()) else PutKey(id, AllottedKey(), NatText(if n > 6000 then 6000 else n))])
     case DropItem(id) =>
       var i := IndexOf(s, id);
       if i == |s| || End(s, i) - i == |s| then t
@@ -706,10 +773,12 @@ module Timer {
     else assert forall i :: 0 < i < |p[1..]| ==> p[1..][i - 1] == p[i] && p[1..][i] == p[i + 1]; Between(p[1..], x)
   }
 
-  // The hue for a time on a task: green, yellow at 10 minutes, red from 15.
-  function TaskHue(ms: nat): int
+  // The hue for a time on a task: green, yellow when its minutes are used, and
+  // red from half as many more.
+  function TaskHue(ms: nat, minutes: nat): int
+    requires minutes > 0
   {
-    Between([(0, 135), (360000, 125), (480000, 100), (600000, 58), (750000, 25), (900000, 0)], ms)
+    Between([(0, 135), (360000, 125), (480000, 100), (600000, 58), (750000, 25), (900000, 0)], ms * MinutesPerTask() / minutes)
   }
 
   // The hue for a countdown: blue, green, yellow, and red at zero.
@@ -769,7 +838,8 @@ module Timer {
 
   datatype TaskRow = TaskRow(
     id: nat, active: bool, pinned: bool, step: bool, single: bool, open: bool,
-    ms: nat, breaks: nat, estimate: nat, session: string)
+    ms: nat, breaks: nat, estimate: nat, session: string,
+    leaf: bool, allotted: nat, under: nat)     // `under` is the time of the items under it
 
   // References and current names of all sessions.
   function SessionNames(s: seq<Item>, i: nat): seq<(string, string)>
@@ -797,7 +867,8 @@ module Timer {
     TaskRow(Items(t)[i].id, active == Some(i), Flag(s[i], PinKey()), step, Flag(s[i], SingleKey()), Open(s[i]),
             Total(s, MsKey(), i) + extra, Total(s, BreaksKey(), i),
             if step then 0 else Estimate(s, i),
-            if step then "" else NameIn(names, Mention(s, list + 1, i)))
+            if step then "" else NameIn(names, Mention(s, list + 1, i)),
+            !step && Leaf(s, i), Allotted(s[i]), Sum(s, MsKey(), i + 1, End(s, i)))
   }
 
   function ReceivingRow(s: seq<Item>): (r: Option<nat>)
@@ -845,7 +916,9 @@ module Timer {
     taskMs: nat,
     canStart: bool,
     length: nat,
+    allotted: nat,               // the minutes for that task
     leaves: nat,                 // open leaf tasks on the page's list
+    minutes: nat,                // and the time for them
     allDone: bool)
 
   datatype SessionInfo = SessionInfo(
@@ -890,7 +963,9 @@ module Timer {
       match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then t.pending else 0),
       match list case None => false case Some(l) => CanStart(s, l),
       match list case None => DefaultLength() case Some(l) => LengthOf(s[l]),
+      match task case None => MinutesPerTask() case Some(x) => Allotted(x),
       match list case None => 0 case Some(l) => OpenLeaves(v, l + 1, End(s, l)),
+      match list case None => 0 case Some(l) => OpenMinutes(v, l + 1, End(s, l)),
       match list case None => false case Some(l) => ActiveIn(v, l).None? && AnyNamed(v, l + 1, End(s, l)))
   }
 

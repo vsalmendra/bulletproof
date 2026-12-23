@@ -209,15 +209,15 @@ export function makePane(page) {
       live.left.style.setProperty('--hue', core.sessionHue(left, p.session.planned))
       put(live.task, p.task ? core.face(p.taskMs, prefs.minutes) : '–')
       put(live.taskName, p.task ? p.task.name : 'All tasks are done')
-      live.task.style.setProperty('--hue', core.taskHue(p.taskMs))
-      live.mark.style.left = `${Math.min(100, p.taskMs / 9000)}%`
+      live.task.style.setProperty('--hue', core.taskHue(p.taskMs, p.allotted))
+      live.mark.style.left = `${Math.min(100, p.taskMs / 900 / p.allotted)}%`
     }
     if (live.estimate) {
-      const minutes = p.leaves * 10
+      const minutes = p.minutes
       const left = p.session ? Math.max(0, p.session.planned - p.session.spent) : p.length * 60000
       const covers = minutes ? Math.floor(left / (minutes * 600)) : 100
       live.estimate.replaceChildren(minutes
-        ? `Estimate left: ${core.units(minutes * 60000)} (${p.leaves} ${p.leaves === 1 ? 'task' : 'tasks'} × 10min) · timer covers `
+        ? `Estimate left: ${core.units(minutes * 60000)} (${p.leaves} ${p.leaves === 1 ? 'task' : 'tasks'}${minutes === p.leaves * 10 ? ' × 10min' : ''}) · timer covers `
         : p.allDone ? 'All tasks are done.' : 'No tasks yet.')
       if (minutes) {
         const share = el('b', { textContent: `${covers}%` })
@@ -244,8 +244,8 @@ export function makePane(page) {
     let t = row.querySelector('.task')
     if (!t) {
       t = el('div', { className: 'task' },
-        el('span', { className: 'chip' }), el('span', { className: 'breaks' }), el('span', { className: 'guess' }),
-        el('span', { className: 'time' }), el('button', { type: 'button', className: 'single', tabIndex: -1 }))
+        el('span', { className: 'chip' }), el('span', { className: 'breaks' }), el('button', { type: 'button', className: 'guess', tabIndex: -1, title: 'Edit the time' }),
+        el('button', { type: 'button', className: 'time', tabIndex: -1, title: 'Edit the time' }), el('button', { type: 'button', className: 'single', tabIndex: -1 }))
       row.append(t)
       row.prepend(el('button', { type: 'button', className: 'pin', tabIndex: -1, textContent: '▶' }))
     }
@@ -254,7 +254,7 @@ export function makePane(page) {
     const pin = row.querySelector('.pin')
     row.toggleAttribute('data-active', r.active)
     row.toggleAttribute('data-step', r.step)
-    row.style.setProperty('--hue', core.taskHue(r.ms))
+    row.style.setProperty('--hue', core.taskHue(r.ms, r.leaf ? r.allotted : 10))
     pin.hidden = !r.open
     const held = r.pinned ? 'Let go of this task' : 'Work on this task'
     if (pin.title !== held) { pin.title = held; pin.ariaLabel = held }
@@ -327,6 +327,8 @@ export function makePane(page) {
     interrupt() { if (!p.session) return false; interrupt(); return true },
     clicked(target) {
       if (target.closest('#clock')) { this.toggle(); return true }
+      const edit = target.closest('.task .guess, .task .time')
+      if (edit) { page.editTime(Number(edit.closest('[data-id]').dataset.id)); return true }
       const b = target.closest('.pin, .single')
       if (!b) return false
       const id = Number(b.closest('[data-id]').dataset.id)

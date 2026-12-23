@@ -121,6 +121,9 @@ export const timing = {
   toggleSingle: id => T.create_ToggleSingle(ident(id)),
   togglePin: id => T.create_TogglePin(ident(id)),
   setLength: (id, minutes) => T.create_SetLength(ident(id), num(minutes)),
+  /** The time spent on an item in all, and the minutes that it is meant to take (0 for the usual ones). */
+  setTime: (id, ms) => T.create_SetTime(ident(id), num(ms)),
+  setAllotted: (id, minutes) => T.create_SetAllotted(ident(id), num(minutes)),
   resetTimes: id => T.create_ResetTimes(ident(id)),
   remove: id => T.create_DropItem(ident(id)),
   giveRefs: (x, y, now) => at(x, T.create_GiveRefs(ident(x), ident(y), num(now))),
@@ -272,7 +275,7 @@ const itemOrNull = o => { const x = option(o); return x && { id: x.dtor_id.toNum
 const taskRow = r => ({
   id: r.dtor_id.toNumber(), active: r.dtor_active, pinned: r.dtor_pinned, step: r.dtor_step, single: r.dtor_single,
   open: r.dtor_open, ms: r.dtor_ms.toNumber(), breaks: r.dtor_breaks.toNumber(), estimate: r.dtor_estimate.toNumber(),
-  session: fromDafny(r.dtor_session),
+  session: fromDafny(r.dtor_session), leaf: r.dtor_leaf, allotted: r.dtor_allotted.toNumber(), under: r.dtor_under.toNumber(),
 })
 const session = x => ({
   id: x.dtor_id.toNumber(), name: fromDafny(x.dtor_name), start: x.dtor_start.toNumber(),
@@ -293,7 +296,7 @@ export function panel(state, wall) {
     tracking: span && { name: fromDafny(span.dtor_name), start: span.dtor_start.toNumber(), seconds: span.dtor_end.minus(span.dtor_start).toNumber() },
     here: p.dtor_here, session: s && session(s), sessionList: itemOrNull(p.dtor_sessionList),
     task: itemOrNull(p.dtor_task), taskMs: p.dtor_taskMs.toNumber(), canStart: p.dtor_canStart,
-    length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), allDone: p.dtor_allDone,
+    length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), minutes: p.dtor_minutes.toNumber(), allotted: p.dtor_allotted.toNumber(), allDone: p.dtor_allDone,
   }
 }
 export const sessions = state => Array.from(clock.Sessions(state), session)
@@ -308,7 +311,7 @@ export const isTimed = (state, id) => {
   return !!x && Outline.__default.Get(x.dtor_meta, toDafny('timed')).is_Some
 }
 
-export const taskHue = ms => clock.TaskHue(num(ms)).toNumber()
+export const taskHue = (ms, minutes = 10) => clock.TaskHue(num(ms), num(minutes)).toNumber()
 export const sessionHue = (left, planned) => clock.SessionHue(num(left), num(planned)).toNumber()
 export const beeps = (planned, spent) => clock.Beeps(num(planned), num(spent)).toNumber()
 export const face = (ms, whole = false) => fromDafny(clock.Face(num(Math.trunc(ms)), whole))
