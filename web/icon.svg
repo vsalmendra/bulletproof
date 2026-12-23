@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#1f5f4b"/><circle cx="9" cy="10" r="2.6" fill="#fff"/><path d="M15 10h9M19 17h5M19 24h5" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><circle cx="13" cy="17" r="2" fill="#a8dcc6"/><circle cx="13" cy="24" r="2" fill="#a8dcc6"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Bulletproof</title>
+  <style>
+    path { fill: #1f6b53 }
+    @media (prefers-color-scheme: dark) { path { fill: #7fccb0 } }
+  </style>
+  <!-- A shield with a hole in it: the bullet of an outline. -->
+  <path fill-rule="evenodd" d="M15.4 1.2 4.5 4.8A1.5 1.5 0 0 0 3.5 6.2V15.5C3.5 23 8.4 28.1 15.4 30.9A1.6 1.6 0 0 0 16.6 30.9C23.6 28.1 28.5 23 28.5 15.5V6.2A1.5 1.5 0 0 0 27.5 4.8L16.6 1.2A1.9 1.9 0 0 0 15.4 1.2ZM16 9a6 6 0 1 1 0 12 6 6 0 0 1 0-12Z"/>
+</svg>
