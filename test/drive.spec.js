@@ -380,6 +380,7 @@ test('changes that wait are sent while another outline is open', async ({ browse
   await write(page, 'job')
   await menu(page, 'My outline')
   await isOpen(page, 'My outline')
+  await expect(page.locator('#crumbs .which')).toHaveAttribute('title', /Not on Google Drive yet: “Work”/)
   await page.locator('#crumbs .which').click()
   await expect(page.locator('#menu button').nth(1)).toHaveText('Worknot on Google Drive yet')
   await page.keyboard.press('Escape')
@@ -387,6 +388,7 @@ test('changes that wait are sent while another outline is open', async ({ browse
   await page.evaluate(() => dispatchEvent(new Event('online')))
   await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job'])
   expect(written(drive, 'Bulletproof')).toEqual([])
+  await expect(page.locator('#crumbs .which')).toHaveAttribute('title', 'Outlines')
   await menu(page, 'Work')
   await shows(page, ['job'])
 })
@@ -656,7 +658,10 @@ test('clearing Google Drive too shows what goes, and other devices keep theirs',
   expect(written(drive, 'Bulletproof')).toEqual(['new'])
   await two.getByRole('button', { name: 'Delete it here too' }).click()
   await press(two, 'Delete')
-  await expect.poll(async () => (await two.locator('#gate').isVisible()) || (await texts(two))[0] === 'new', { timeout: 10000 }).toBe(true)
+  // It starts again, or shows the new outline if it has found that already. A
+  // locator waits while the page is loaded again.
+  await expect(two.locator('#gate h1').or(row(two, 'new'))).toBeVisible({ timeout: 10000 })
+  await expect(row(two, 'home')).toHaveCount(0)
 })
 
 test('clearing warns about what is nowhere else', async ({ browser }) => {
@@ -678,4 +683,81 @@ test('clearing warns about what is nowhere else', async ({ browser }) => {
   await expect(page.locator('#gate h1')).toHaveText('Welcome to Bulletproof')
   await page.reload()
   await shows(page, [''])
+})
+
+// ----- The cloud -----
+
+const mark = (page, want) => expect(page.locator('#drive')).toHaveAttribute('data-mark', want, { timeout: 10000 })
+
+test('the cloud shows a check mark only when everything is there', async ({ browser }) => {
+  const one = await device(browser)
+  await connect(one)
+  await write(one, 'a')
+  // At once, and not after the change is stored or sent.
+  expect(await one.locator('#drive').getAttribute('data-mark')).toBe('dots')
+  await expect(one.locator('#drive')).toHaveAttribute('aria-label', /waiting to be saved/)
+  await expect(one.locator('#drive .unsent')).toHaveCSS('display', 'inline')
+  await expect(one.locator('#drive .unsent')).toHaveCSS('opacity', '1')
+  await expect(one.locator('#drive .check')).toHaveCSS('display', 'none')
+  await mark(one, 'check')
+  expect(written(drive, 'Bulletproof')).toEqual(['a'])
+
+  // Moving the cursor and what comes from another device are no new changes.
+  const two = await device(browser)
+  await connect(two)
+  await shows(two, ['a'])
+  await mark(two, 'check')
+  await two.evaluate(() => {
+    window.marks = []
+    new MutationObserver(() => marks.push(document.getElementById('drive').dataset.mark)).observe(document.getElementById('drive'), { attributeFilter: ['data-mark'] })
+  })
+  await row(two, 'a').click()
+  await two.keyboard.press('Home')
+  await type(one, 'a', 'b')
+  await mark(one, 'dots')
+  await mark(one, 'check')
+  await saveNow(two)
+  await shows(two, ['ab'])
+  await two.waitForTimeout(500)
+  expect((await two.evaluate(() => marks)).filter(m => m !== 'check')).toEqual([])
+
+  // Another tab shows the same.
+  const other = wait(await one.context().newPage())
+  await other.goto('/')
+  await mark(other, 'check')
+  await type(other, 'ab', 'c')
+  await mark(other, 'dots')
+  await mark(one, 'dots')
+  await mark(other, 'check')
+  await mark(one, 'check')
+  expect(written(drive, 'Bulletproof')).toContain('abc')
+})
+
+test('the cloud tells no connection, no approval and waiting changes apart', async ({ browser }) => {
+  const page = await device(browser)
+  await connect(page)
+  await write(page, 'a')
+  await mark(page, 'check')
+  drive.broken = (q, act, fail, route) => route.abort()
+  await saveNow(page)
+  await mark(page, 'away')
+  await type(page, 'a', 'b')
+  await mark(page, 'dots')
+  await page.waitForTimeout(5000)
+  await mark(page, 'dots')
+  await expect(page.locator('#drive')).toHaveText('Offline')
+  await expect(page.locator('#drive')).toHaveAttribute('title', /cannot be reached.*wait/)
+  // They still wait after a reload, even if the note about it got lost.
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('bulletproof.sync')); localStorage.setItem('bulletproof.sync', JSON.stringify({ state: 'saved', at: s.at, up: s.up, waiting: false })) })
+  await page.evaluate(() => localStorage.removeItem('bulletproof.tokens'))
+  await page.reload()
+  await mark(page, 'dots')
+  await expect(page.locator('#drive')).toHaveText('Reconnect')
+  drive.broken = null
+  await page.locator('#drive').click()
+  await mark(page, 'check')
+  await page.evaluate(() => localStorage.removeItem('bulletproof.tokens'))
+  await page.reload()
+  await mark(page, 'alert')
+  await expect(page.locator('#drive')).toHaveAttribute('title', /approval again.*no new changes/)
 })

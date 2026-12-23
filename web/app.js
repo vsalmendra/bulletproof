@@ -1089,22 +1089,41 @@ function connectDrive() {
     notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', () => {}]])
   })
 }
+/** Shows on the cloud how this browser compares with Google Drive. The check
+    mark only shows when everything that was written here is there. */
+function showMark() {
+  const { on, state, message, at, waiting } = drive.status, button = $('drive')
+  if (!on) return
+  const waits = waiting || !store.clean
+  const time = at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+  const problem = {
+    'sign-in': 'Google Drive needs your approval again.', offline: 'Google Drive cannot be reached.',
+    problem: `Google Drive: ${message}`, gone: 'The folder of this outline was deleted from Google Drive.',
+  }[state]
+  button.dataset.mark = waits ? 'dots' : { saved: 'check', offline: 'away', busy: '' }[state] ?? (problem ? 'alert' : '')
+  button.title = problem ? `${problem} ${waits ? 'New changes are saved in this browser, and wait to be saved there.' : 'There are no new changes in this browser.'}`
+    : waits ? 'New changes are waiting to be saved to Google Drive.'
+    : state === 'saved' ? `Saved to Google Drive at ${time}` : 'Google Drive'
+  button.setAttribute('aria-label', button.title)
+}
+store.onClean = showMark
+
 let clearing = false // the page is about to be loaded again
 function showDriveState() {
   if (clearing) return
   if (!outlines.current) return location.reload() // another tab deleted it
-  const { on, state, message, at } = drive.status, button = $('drive')
+  const { on, state, at } = drive.status, button = $('drive')
   nameButton.textContent = outlines.current.name
+  const waiting = outlines.all.filter(e => e.id !== outlines.mine && e.folder && statusOf(e.id).waiting)
+  nameButton.classList.toggle('waits', waiting.length > 0)
+  nameButton.title = waiting.length ? `Outlines. Not on Google Drive yet: ${quoted(waiting)}` : 'Outlines'
   button.hidden = !on
   showGate(!on)
   if (!on) return
   const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved', gone: 'Deleted' }[state] ?? ''
   $('drivetext').textContent = text
   button.classList.toggle('warn', ['sign-in', 'problem', 'gone'].includes(state))
-  button.title = state === 'saved' ? `Saved to Google Drive at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-    : state === 'sign-in' ? 'Google Drive needs your approval again. Your changes are saved in this browser until then.'
-    : state === 'busy' ? 'Saving to Google Drive…' : message ? `Google Drive: ${message}` : 'Google Drive'
-  button.setAttribute('aria-label', button.title)
+  showMark()
   if (state === 'gone') {
     notice('gone', `The folder of “${outlines.current.name}” was deleted from Google Drive. What is here is the copy in this browser, and changes are not saved to Google Drive.`,
       [['Save it to Google Drive again', () => drive.saveAgain().catch(failed)], ['Download it', () => { download(); showDriveState() }], ['Delete it here too', deleteHere]])

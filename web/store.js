@@ -46,6 +46,8 @@ let edits = 0 // counts the changes on this page
 let stored = 0 // how many of them are in the database
 let timer = 0
 let failed = false
+let before = null // the outline when everything was stored
+let clean = true
 let fresh = false // whether the database is new
 
 // What happened to the outline, for the undo history in the log. A `step` can be
@@ -187,11 +189,19 @@ export const store = {
   },
 
   changed() {
+    if (stored === edits && last) before = itemsOf(last)
     compare()
     edits++
+    this.look()
     clearTimeout(timer)
     timer = setTimeout(() => this.flush(), 300)
   },
+
+  /** Whether the database has all changes to the outline. Moving the cursor is
+      none. */
+  get clean() { return stored === edits || (!!last && itemsOf(last) === before) },
+  look() { if (clean !== this.clean) { clean = !clean; this.onClean() } },
+  onClean: () => {},
 
   async flush() {
     if (!outlines.current) return // it was deleted
@@ -209,6 +219,7 @@ export const store = {
         if (fresh) { fresh = false; navigator.storage?.persist?.() }
       }
       stored = Math.max(stored, now)
+      this.look()
       report(null)
     } catch (e) { report(e) }
   },
