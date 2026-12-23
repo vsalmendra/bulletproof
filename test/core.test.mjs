@@ -357,3 +357,41 @@ test('a timer from an older version goes on', () => {
   // It is taken over once.
   assert.equal(core.save(core.takeOver(s, now, 1000)), core.save(s))
 })
+
+test('the start of tracking can be changed', () => {
+  const { timing } = core, noon = Date.UTC(2026, 11, 15, 12) / 1000, H = 3600
+  let s = paste('Garden\nHouse\n  a')
+  const [garden, house, a] = core.view(s).rows.map(r => r.id)
+  const go = (c, wall) => { s = core.step(s, c, wall * 1000) }
+  const start = wall => core.panel(s, wall, wall * 1000).tracking.start
+  go(timing.startAt(noon - H, noon), noon)
+  assert.equal(core.panel(s, noon).tracking, null)
+  go(timing.track(garden, noon - 2 * H), noon - 2 * H)
+  go(timing.pause(noon - H + 30), noon - H + 30)
+  go(timing.track(house, noon), noon)
+  // Free time before it, and the exact second where the other entry ended.
+  assert.deepEqual(core.planStart(s, noon - H / 2, noon), { start: noon - H / 2, future: false, session: null, clash: null })
+  assert.deepEqual(core.planStart(s, noon - H, noon), { start: noon - H + 30, future: false, session: null, clash: null })
+  assert.deepEqual(core.planStart(s, noon - H - 60, noon).clash, { name: 'Garden', start: noon - 2 * H, end: noon - H + 30 })
+  assert.equal(core.planStart(s, noon + 60, noon).future, true)
+  go(timing.startAt(noon - H, noon), noon)
+  assert.equal(start(noon), noon - H + 30)
+  assert.deepEqual(core.report(s, 'Today', noon), [{ name: 'Garden', seconds: H + 30 }, { name: 'House', seconds: H - 30 }])
+  // Yesterday, and never in the future.
+  go(timing.startAt(noon - 13 * H, noon), noon)
+  assert.deepEqual(core.report(s, 'Yesterday', noon), [{ name: 'House', seconds: H }])
+  go(timing.startAt(noon + H, noon), noon)
+  assert.equal(start(noon), noon)
+  // Not after the start of the open session, whose time stays the same.
+  go(cmd.zoomTo(house), noon)
+  go(timing.toggleTimed(house), noon)
+  go(timing.begin(house, noon + 600), noon + 600)
+  assert.equal(core.planStart(s, noon + 660, noon + 900).session, noon + 600)
+  go(timing.startAt(noon + 660, noon + 900), noon + 900)
+  assert.equal(start(noon + 900), noon + 600)
+  go(timing.startAt(noon - 60, noon + 900), noon + 900)
+  assert.equal(core.panel(s, noon + 900, (noon + 900) * 1000).session.spent, 300000)
+  // What was changed is what is written at the end.
+  go(timing.pause(noon + 900), noon + 900)
+  assert.ok(core.save(s).includes('2026-12-15 11:59 – 12:15 House'))
+})
