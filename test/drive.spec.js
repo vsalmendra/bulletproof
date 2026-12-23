@@ -658,7 +658,10 @@ test('clearing Google Drive too shows what goes, and other devices keep theirs',
   expect(written(drive, 'Bulletproof')).toEqual(['new'])
   await two.getByRole('button', { name: 'Delete it here too' }).click()
   await press(two, 'Delete')
-  await expect.poll(async () => (await two.locator('#gate').isVisible()) || (await texts(two))[0] === 'new', { timeout: 10000 }).toBe(true)
+  // It starts again, or shows the new outline if it has found that already. A
+  // locator waits while the page is loaded again.
+  await expect(two.locator('#gate h1').or(row(two, 'new'))).toBeVisible({ timeout: 10000 })
+  await expect(row(two, 'home')).toHaveCount(0)
 })
 
 test('clearing warns about what is nowhere else', async ({ browser }) => {
