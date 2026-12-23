@@ -55,8 +55,9 @@ export const outlines = {
       folder that it has. `state` is what its log knows about Google Drive. */
   begin(state) {
     if (read()) return
-    const { on, account = '', token, until } = old(), folder = state?.folder ?? ''
+    const { on, account = '', token, until, at } = old(), folder = state?.folder ?? ''
     if (on && token && account && !tokens.of(account)) tokens.keep(account, token, until)
+    if (on && at) localStorage.setItem('bulletproof.sync', JSON.stringify({ at }))
     write([on && folder ? { ...first(), account, folder } : { ...first(), was: folder }])
   },
 

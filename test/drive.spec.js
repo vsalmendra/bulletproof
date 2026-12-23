@@ -537,6 +537,7 @@ test('moving without a connection, without an approval, and without a known acco
   await page.goto('/')
   await expect(page.locator('#gate')).toBeHidden()
   await expect(page.locator('#drive')).toHaveText('Reconnect')
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('bulletproof.sync')).at)).toBeGreaterThan(0)
   await type(page, 'a', 'b')
   await page.reload()
   await shows(page, ['ab'])
