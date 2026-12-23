@@ -44,6 +44,6 @@ Pull requests are merged one after the other, each tested together with everythi
 
 - CI fails if the version does not follow the one on `main`.
 - Two open pull requests both add a release at the top of `CHANGELOG.md`, so after one is merged, the other has a conflict and cannot be merged as it is.
-- `main` only accepts branches that are up to date and whose `build` check passed.
+- Merge only when `build` has passed on a branch that is up to date with `main`. The setting "Require branches to be up to date before merging" makes GitHub refuse anything else. Where it is off, check it before merging.
 
 When another pull request was merged first, merge `main` into your branch, put your release above the new one, give it the next number, and wait for CI again. Merge with "Squash and merge".
