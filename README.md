@@ -15,6 +15,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Mirrors: the same item in several places. See below.
 - Search that ignores case, in Latin, Greek and Cyrillic.
+- When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. It waits while a session is running. The undo history starts anew.
 - Undo and redo for everything, including a restore.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
@@ -49,7 +50,7 @@ A day can also have a page of its own to write on. It is an item under "Calendar
 The clock in the bar opens a side pane. A project is an item at the top level, and time is tracked for the project of the page that is open.
 
 - **Entries.** Every tracked interval becomes an item under "Time tracking → Time entries", such as `2026-12-15 12:00 – 13:30 Garden`. The text is what counts: correct it, delete it, or type a new line, and the reports follow. Reports show the time for each project today, this week, last month and so on. Weeks start on Monday.
-- **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps.
+- **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps. A task is meant to take 10 minutes. Click its time, or choose "Edit time…" in its menu, to allot it another time or to correct the time spent on it. These changes are not part of the undo history.
 - **Sessions.** While its project is tracked, a list can have a session with a countdown. Its time goes to the first open task, or to the one chosen with ▶. Pausing ends the session. Each session is an item under "Time tracking → Sessions".
 
 Tracking goes on when the page is closed. A session goes on if the page is back within a minute, and otherwise ends when the page was last open. If several tabs are open, one of them counts.
@@ -71,7 +72,7 @@ These data are metadata of the items: pairs of a key and a value, saved in backu
 | `App.dfy` | State, commands and undo | No command can make the outline invalid. Undo gives back the outline from before the last command. The cursor is always at a visible row |
 | `Mirror.dfy` | Mirrors | After every change, each mirror has an original that exists and the same text, note and state. Making them agree never changes an original. A mirror that takes the place of a deleted original gets everything that was nested under it. No item counts twice in a timed list |
 | `Dates.dfy` | Dates and times | A date or number that is written can be read back |
-| `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children |
+| `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children, and becomes what it is set to by hand |
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
 | `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |

@@ -8,6 +8,7 @@ import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
+import { watchForUpdates, placeBefore } from './update.js'
 import { $, el, svg } from './dom.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -923,6 +924,7 @@ function rowMenu(id, anchor) {
     '-',
     ...(core.isTimed(state, id) || !shown.timed
       ? [{ label: core.isTimed(state, id) ? 'Stop using as timed tasks' : 'Use as timed tasks', act: () => { const on = !core.isTimed(state, id); run(core.timing.toggleTimed(id)); if (on) zoom(id) } }] : []),
+    ...(core.taskRows(state).some(r => r.id === id) ? [{ label: 'Edit time…', act: () => editTime(id) }] : []),
     ...(shown.timed ? [{ label: 'Single task or steps', act: () => run(core.timing.toggleSingle(id)) }] : []),
     '-',
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
@@ -1062,6 +1064,7 @@ const around = {
   wall,
   run(c, options) { run(c, { focus: false, ...options }) },
   zoom,
+  editTime,
   today: () => Math.floor(wall() / 86400),
   // One pane is open at a time.
   opened() { calendar.set(false) },
@@ -1074,6 +1077,34 @@ $('days').onclick = () => {
   if (open) pane.close()
   calendar.set(open)
   pane.draw()
+}
+
+/** Lets the person correct the time spent on a task, and say how long it should take. */
+function editTime(id) {
+  const task = core.taskRows(state).find(r => r.id === id)
+  if (!task) return
+  const field = (label, value, max, extra) => el('input', { type: 'number', min: 0, max, step: 1, value, ariaLabel: label, ...extra })
+  const n = input => Math.max(0, Math.round(input.valueAsNumber) || 0)
+  const s = Math.floor(task.ms / 1000)
+  const spent = [field('Hours', Math.floor(s / 3600), 999), field('Minutes', Math.floor(s / 60) % 60, 59), field('Seconds', s % 60, 59)]
+  const allotted = field('Allotted minutes', task.allotted, 6000, { min: 1 })
+  const under = Math.floor(task.under / 1000)
+  const body = el('div', { className: 'times' },
+    task.leaf ? el('label', {}, 'Allotted', el('span', {}, allotted, ' min')) : null,
+    el('div', {}, 'Spent', el('span', {}, spent[0], ' h ', spent[1], ' min ', spent[2], ' s')),
+    el('p', { className: 'hint', textContent: (under ? `The items under it already have ${core.units(under * 1000)}, so it cannot be less. ` : '')
+      + 'This does not change the sessions and the time tracked for the project.' }))
+  const save = () => {
+    // A field that was not touched must not take back time counted meanwhile.
+    const total = n(spent[0]) * 3600 + n(spent[1]) * 60 + n(spent[2])
+    if (total !== s) run(core.timing.setTime(id, total * 1000), { focus: false })
+    if (task.leaf && allotted.value !== String(task.allotted)) run(core.timing.setAllotted(id, n(allotted) === 10 ? 0 : n(allotted)), { focus: false })
+  }
+  body.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('dialog').close(); save() } }
+  ask('Time of this task', body, [['Cancel'], ['Save', save, true]])
+  const first = task.leaf ? allotted : spent[1]
+  first.focus()
+  first.select()
 }
 
 /** Shows the time every second, and saves it now and then. */
@@ -1129,9 +1160,45 @@ addEventListener('pagehide', () => {
   store.saveClock(state)
 })
 
+// ----- New versions of the page -----
+
+// Items are numbered by position after they are loaded.
+const inOrder = key => key === null ? null : String(key).split('.').map(id => core.indexOf(state, id)).join('.')
+const asKey = s => s === null ? null : s.includes('.') ? s : Number(s)
+
+watchForUpdates({
+  // A session can beep only after a click on the page, so it is not interrupted.
+  ready: () => !$('dialog').open && $('menu').hidden && !suggest.open && !composing && !press && !pane.now().session
+    && !notices.has('away') && document.activeElement !== $('search') && !document.activeElement?.closest?.('.pane'),
+  place() {
+    syncCursor()
+    store.flush()
+    if (!store.safe) return null
+    store.saveClock(state)
+    const c = shown.cursor
+    return {
+      zoom: core.zoomIndex(state), hideDone: shown.hideDone, query: shown.query, scroll: scrollY, calendar: calendar.open,
+      cursor: c && { id: inOrder(c.id ?? c.head), field: c.field ?? 'text', pos: c.pos ?? 0 }, focus: !!document.activeElement?.closest('#outline, #title'),
+    }
+  },
+})
+
+function goBack(place) {
+  if (place.hideDone !== shown.hideDone) state = core.step(state, cmd.toggleHideDone())
+  state = core.step(state, cmd.zoomTo(place.zoom))
+  if (place.query) state = core.step(state, cmd.search(place.query))
+  if (place.cursor) state = core.step(state, cmd.setCursor({ ...place.cursor, id: asKey(place.cursor.id) }))
+  draw()
+  if (place.calendar) $('days').click()
+  if (place.focus) placeCursor()
+  scrollTo(0, place.scroll)
+}
+
 // ----- Start -----
 
 draw()
+const before = placeBefore()
+if (before) goBack(before)
 setInterval(beat, 1000)
 history.replaceState({ zoom: core.zoomOf(state) }, '')
 if (store.damaged !== null) {
@@ -1139,7 +1206,7 @@ if (store.damaged !== null) {
     [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])
 }
 offerBackup()
-if (!matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
+if (!before && !matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
   run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
 }
 

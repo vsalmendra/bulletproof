@@ -1,7 +1,8 @@
 // Generates the JavaScript from the Dafny sources and assembles the site in
 // dist/. Nothing generated is committed.
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
@@ -30,5 +31,15 @@ writeFileSync(at('dist/generated.js'),
 cpSync(at('web'), at('dist'), { recursive: true })
 cpSync(at('node_modules/bignumber.js/bignumber.mjs'), at('dist/bignumber.js'))
 cpSync(at('LICENSE'), at('dist/LICENSE.txt'))
+
+// Open pages compare their version with this file, and reload when it changes.
+const hash = data => createHash('sha256').update(data).digest('hex')
+const hashes = () => Object.fromEntries(readdirSync(at('dist')).filter(f => f !== 'version.json').sort().map(f => [f, hash(readFileSync(at('dist', f)))]))
+const version = hash(JSON.stringify(hashes())).slice(0, 16)
+const page = readFileSync(at('dist/index.html'), 'utf8')
+const mark = '<meta name="version" content="">'
+if (!page.includes(mark)) throw new Error('index.html has no place for the version')
+writeFileSync(at('dist/index.html'), page.replace(mark, mark.replace('""', `"${version}"`)))
+writeFileSync(at('dist/version.json'), JSON.stringify({ version, files: hashes() }, null, 1))
 writeFileSync(at('dist/.nojekyll'), '')
 console.log('Built dist/')

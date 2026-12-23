@@ -18,6 +18,7 @@ module Tasks {
   function MsKey(): string { "own-ms" }            // milliseconds spent on this item itself
   function BreaksKey(): string { "own-breaks" }    // interruptions of this item itself
   function SingleKey(): string { "single" }    // "yes" on a task whose children are only steps
+  function AllottedKey(): string { "allotted" }  // minutes for a task, if not the usual ones
   function SessionKey(): string { "own-session" }  // the reference of the session it was completed in
   function RefKey(): string { "own-ref" }          // a permanent name for an item, for others to refer to
 
@@ -266,11 +267,36 @@ module Tasks {
 
   function MinutesPerTask(): nat { 10 }
 
+  // The minutes that a task is meant to take.
+  function Allotted(x: Item): (r: nat)
+    ensures r > 0
+  {
+    var n := Amount(x, AllottedKey()); if n > 0 then n else MinutesPerTask()
+  }
+
+  // The minutes of the leaves from i up to j that are still open.
+  function OpenMinutes(s: seq<Item>, i: nat, j: nat): nat
+    requires i <= |s| && j <= |s|
+    decreases |s| - i
+  {
+    if i >= j then 0
+    else (if !s[i].done && Leaf(s, i) then Allotted(s[i]) else 0) + OpenMinutes(s, AfterSteps(s, i), j)
+  }
+
   // The estimated time left for an item, in minutes.
   function Estimate(s: seq<Item>, i: nat): nat
     requires i < |s|
   {
-    if s[i].done then 0 else MinutesPerTask() * OpenLeaves(s, i, End(s, i))
+    if s[i].done then 0 else OpenMinutes(s, i, End(s, i))
+  }
+
+  lemma UsualMinutes(s: seq<Item>, i: nat, j: nat)
+    requires i <= |s| && j <= |s|
+    requires forall k :: 0 <= k < |s| ==> Allotted(s[k]) == MinutesPerTask()
+    ensures OpenMinutes(s, i, j) == MinutesPerTask() * OpenLeaves(s, i, j)
+    decreases |s| - i
+  {
+    if i < j { UsualMinutes(s, AfterSteps(s, i), j); }
   }
 
   // How many leaves from i up to j were completed in a session.

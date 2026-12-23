@@ -253,3 +253,31 @@ test('tags are found as a whole', () => {
   assert.deepEqual(core.tags(s).map(t => [t.name, t.count]), [['#art', 2], ['#article', 1], ['@anna', 1]])
   assert.deepEqual([core.tagStart('a #ar', 5), core.tagStart('a#ar', 4), core.tagStart('#', 1), core.tagStart('a ', 2)], [2, null, 0, null])
 })
+
+test('the time of a task by hand', () => {
+  const { timing } = core, MIN = 60000, wall = 1797336000
+  let s = core.step(paste('List\n  a\n    b\n  c'), core.timing.toggleTimed(core.view(paste('List\n  a\n    b\n  c')).rows[0].id))
+  const [list, a, b, c] = core.view(s).rows.map(r => r.id)
+  s = core.step(s, cmd.zoomTo(list))
+  const row = id => core.taskRows(s).find(r => r.id === id)
+  assert.equal(core.panel(s, wall).minutes, 20)
+  s = core.step(s, timing.setAllotted(c, 45))
+  assert.deepEqual([core.panel(s, wall).minutes, row(c).estimate, row(b).estimate, row(a).leaf], [55, 45, 10, false])
+  s = core.step(s, timing.track(list, wall, 0))
+  s = core.step(s, timing.begin(list, wall, 0))
+  s = core.step(s, timing.tock(MIN))
+  assert.equal(row(b).ms, MIN)
+  // Time that was counted but not written yet is replaced, and stays in the session.
+  s = core.step(s, timing.setTime(b, 5 * MIN))
+  assert.deepEqual([row(b).ms, row(a).ms, core.panel(s, wall).session.spent], [5 * MIN, 5 * MIN, MIN])
+  s = core.step(s, timing.tock(2 * MIN))
+  assert.equal(row(b).ms, 6 * MIN)
+  // The total of an item includes the items under it.
+  s = core.step(s, timing.setTime(a, 8 * MIN))
+  assert.deepEqual([row(a).ms, row(b).ms], [8 * MIN, 6 * MIN])
+  s = core.step(s, timing.setTime(a, MIN))
+  assert.equal(row(a).ms, 6 * MIN)
+  s = core.load(core.save(core.step(s, timing.setAllotted(b, 0))))
+  assert.equal(core.panel(core.step(s, cmd.zoomTo(0)), wall).minutes, 55)
+  assert.equal(core.taskHue(45 * MIN, 45), core.taskHue(10 * MIN))
+})
