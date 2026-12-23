@@ -18,7 +18,7 @@ const titleBox = $('title')
 
 let state = store.open()
 let shown = null // the last view that was drawn
-const rows = new Map() // item id -> row element
+const rows = new Map() // key of a row, see core.js -> its element
 
 /** Runs a command, then draws the result and places the cursor. */
 function run(c, { focus = true, zoomed = false } = {}) {
@@ -118,13 +118,14 @@ function draw() {
     keep.add(x.id)
     let row = rows.get(x.id)
     if (!row) { row = makeRow(x.id); rows.set(x.id, row) }
-    const look = `row${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}`
+    const look = `row${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}`
     if (row.className !== look) row.className = look
     if (row.level !== x.level) {
       row.level = x.level
       row.style.setProperty('--level', x.level)
       row.setAttribute('aria-level', x.level + 1)
     }
+    row.querySelector('.handle').title = x.mirror ? 'A mirror. Click to open the original, drag to move' : 'Click to zoom in, drag to move'
     const fold = row.querySelector('.fold')
     fold.hidden = !x.parent
     fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
@@ -189,7 +190,7 @@ function selectedRows(v) {
 
 // ----- The cursor in the page -----
 
-const idOf = node => { const r = node?.closest?.('[data-id]'); return r ? Number(r.dataset.id) : null }
+const idOf = node => { const r = node?.closest?.('[data-id]'); return !r ? null : r.dataset.id.includes('.') ? r.dataset.id : Number(r.dataset.id) }
 const boxOf = (id, field = 'text') => {
   const holder = shown.title?.id === id ? titleBox : rows.get(id)
   return holder?.querySelector('.' + field) ?? null
@@ -307,6 +308,8 @@ function typed(box) {
     if (!composing) paint(box, x)
     if (box.parentNode === titleBox) pane.title(`${fromDafny(x.text) || 'Untitled'} – Bulletproof`)
   } else growNotes([box.parentNode])
+  // What was typed is also in the mirrors that are on the page.
+  if (v.rows.some(r => r.mirror)) draw()
   pane.later()
   calendar.later()
   store.changed(state)
@@ -347,6 +350,20 @@ const actions = {
   delete: onRun(cmd.delete),
   duplicate: onRun(cmd.duplicate),
   toggleDone: onRun(cmd.toggleDone),
+  copyMirror() {
+    syncCursor()
+    const t = target()
+    if (!t) return
+    state = core.step(state, core.timing.giveRefs(...t, Date.now()))
+    store.changed(state)
+    mirrorClip = core.copyMirrors(state, ...t)
+    // The browser asks for what to copy, see copyOut.
+    const done = mirrorClip && document.execCommand('copy')
+    mirrorClip = null
+    notice('mirror', done ? 'Copied as a mirror. Paste it where the item should be too.' : 'This could not be copied.', [])
+    clearTimeout(mirrorWait)
+    mirrorWait = setTimeout(() => clearNotice('mirror'), 5000)
+  },
   undo() { lastTyped = 0; if (cutClip) { pastedClip = cutClip; cutClip = null } run(cmd.undo()) },
   redo() { lastTyped = 0; run(cmd.redo()) },
   note() {
@@ -461,6 +478,7 @@ document.addEventListener('keydown', e => {
     if (key === 'ArrowDown') return done(actions.moveDown)
   }
   if (altish && shift && code === 'KeyD') return done(actions.duplicate)
+  if (altish && shift && code === 'KeyM') return done(actions.copyMirror)
   if (key === 'Tab' && !mod && !alt) {
     if (p?.field === 'note') return
     return done(shift ? actions.outdent : actions.indent)
@@ -622,17 +640,32 @@ function suggestTags() {
   if (!inSearch && !box?.matches?.('.text')) return suggest.hide()
   const text = inSearch ? box.value : box.textContent
   const [a, b] = inSearch ? [box.selectionStart, box.selectionEnd] : caretIn(box)
+  const mirror = !inSearch && a === b && text.slice(0, b).match(/\(\(([^()]*)$/)
+  if (mirror) return suggestMirrors(box, text, mirror, b)
   const from = a === b ? core.tagStart(text, core.toPoints(text, b)) : null
   if (from === null) return suggest.hide()
   const start = core.toUnits(text, from), typed = text.slice(start, b).toLowerCase()
   const list = core.tags(state).filter(t => t.key.startsWith(typed) && t.key !== typed).slice(0, 8)
-  let at = box.getBoundingClientRect()
-  if (!inSearch) at = getSelection().getRangeAt(0).getClientRects()[0] ?? at
-  suggest.show(list.map(t => ({ label: t.name, detail: String(t.count) })), at, t => {
+  suggest.show(list.map(t => ({ label: t.name, detail: String(t.count) })), inSearch ? box.getBoundingClientRect() : caretSpot(box), t => {
     const rest = text.slice(b).replace(/^ /, ''), done = `${text.slice(0, start)}${t.label} `
     if (inSearch) { box.value = done.trimEnd() + (rest ? ` ${rest}` : ''); search() }
     else run(cmd.setText(idOf(box), done + rest, core.toPoints(done, done.length), false))
   })
+}
+
+const caretSpot = box => getSelection().getRangeAt(0).getClientRects()[0] ?? box.getBoundingClientRect()
+
+/** After "((", suggests items to put a mirror of here. */
+function suggestMirrors(box, text, typed, end) {
+  const id = idOf(box), start = typed.index
+  const list = core.choices(state, typed[1], id, 8)
+  suggest.show(list.map(x => ({ label: fromDafny(x.text), detail: fromDafny(x.path.at(-1)?.text ?? []), id: x.id })), caretSpot(box), x => {
+    lastTyped = 0
+    const rest = text.slice(0, start) + text.slice(end)
+    state = core.step(state, cmd.setText(id, rest, core.toPoints(rest, start), false))
+    state = core.step(state, core.timing.giveRefs(x.id, x.id, Date.now()))
+    run(cmd.putMirror(x.id, id))
+  }, 0)
 }
 
 // ----- Clipboard -----
@@ -642,16 +675,24 @@ const OWN = 'application/x-bulletproof'
 // once, so that no time is counted twice.
 let cutClip = null
 let pastedClip = null
+let mirrorClip = null // what to copy instead of the selection
+let mirrorWait = 0
+
+const give = (e, clip) => {
+  e.preventDefault()
+  e.clipboardData.setData('text/plain', clip.plain)
+  e.clipboardData.setData('text/html', clip.html)
+  if (clip.own) e.clipboardData.setData(OWN, clip.own)
+}
 
 function copyOut(e, cut) {
+  if (mirrorClip) return give(e, mirrorClip)
   if (e.target.closest?.('#search, .pane') || $('dialog').open) return
   const p = pageCursor()
   if (p && p.a !== p.b) {
     if (p.field === 'note') return
     const part = core.copyText(state, p.id, p.from, p.pos)
-    e.preventDefault()
-    e.clipboardData.setData('text/plain', part.plain)
-    e.clipboardData.setData('text/html', part.html)
+    give(e, part)
     if (cut) run(cmd.setText(p.id, p.box.textContent.slice(0, p.a) + p.box.textContent.slice(p.b), p.from, false))
     return
   }
@@ -659,10 +700,7 @@ function copyOut(e, cut) {
   const t = p ? [p.id, p.id] : target()
   const clip = core.copy(state, ...t, cut)
   if (!clip) return
-  e.preventDefault()
-  e.clipboardData.setData('text/plain', clip.plain)
-  e.clipboardData.setData('text/html', clip.html)
-  e.clipboardData.setData(OWN, clip.own)
+  give(e, clip)
   if (cut) { actions.delete(); cutClip = clip.own }
 }
 document.addEventListener('copy', e => copyOut(e, false))
@@ -730,13 +768,16 @@ document.addEventListener('pointermove', e => {
   run(cmd.setCursor({ anchor: sweep.id, head: id }))
 })
 
-document.addEventListener('pointerup', () => {
+document.addEventListener('pointerup', e => {
   sweep = null
   if (!press) return
   const { id, drag, drop, x, y } = press
   endDrag()
   if (!drag) zoom(id)
-  else if (drop) run(cmd.moveTo(x ?? id, y ?? id, drop.id, drop.place))
+  else if (drop && e.altKey) {
+    state = core.step(state, core.timing.giveRefs(x ?? id, y ?? id, Date.now()))
+    run(cmd.mirrorTo(x ?? id, y ?? id, drop.id, drop.place))
+  } else if (drop) run(cmd.moveTo(x ?? id, y ?? id, drop.id, drop.place))
 })
 document.addEventListener('pointercancel', () => { sweep = null; endDrag() })
 
@@ -887,6 +928,7 @@ function rowMenu(id, anchor) {
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
     { label: 'Duplicate', keys: keys('Alt+Shift+D', '⌘⇧D'), act: () => run(cmd.duplicate(...t)) },
+    { label: 'Copy as mirror', keys: keys('Alt+Shift+M', '⌘⇧M'), act: () => { run(cmd.setCursor(picked.has(id) ? shown.cursor : { id, field: 'text', pos: 0 })); actions.copyMirror() } },
     '-',
     { label: 'Delete', keys: keys('Ctrl+Shift+⌫', '⌘⇧⌫'), act: () => run(cmd.delete(...t)) },
   ])
@@ -929,6 +971,7 @@ function showHelp() {
     ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'],
     ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
     ['Highlight', keys('Ctrl+Shift+H', '⌘⇧H')], ['Link', keys('Ctrl+K', '⌘K')], ['Tag, person', '#, @'],
+    ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
     ['Track time, or pause', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]
@@ -997,7 +1040,7 @@ store.onOther = other => {
   let next = shown.hideDone ? core.step(other, cmd.toggleHideDone()) : other
   if (zoomed !== null) next = core.step(next, cmd.zoomTo(zoomed))
   if (shown.query) next = core.step(next, cmd.search(shown.query))
-  if (c && 'id' in c && place(c.id) !== null) next = core.step(next, cmd.setCursor({ ...c, id: place(c.id) }))
+  if (c && typeof c.id === 'number' && place(c.id) !== null) next = core.step(next, cmd.setCursor({ ...c, id: place(c.id) }))
   state = store.owner ? core.carry(state, next, Date.now()) : core.restart(next, Date.now())
   for (const row of rows.values()) row.remove()
   rows.clear()
