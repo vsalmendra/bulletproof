@@ -124,3 +124,52 @@ test('a backup is offered when it is due', () => {
   assert.equal(core.backupDue(t, t - 8 * day, t - day / 2, 7 * day, true), false)
   assert.equal(core.backupDue(t, t - 8 * day, 0, 0, true), false)
 })
+
+test('entries across midnight, typed by hand, and saved in a backup', () => {
+  const day = 86400, noon = Date.UTC(2026, 11, 15, 12) / 1000
+  let s = paste('Garden\nHouse')
+  const id = core.view(s).rows[0].id
+  s = core.step(s, core.timing.track(id, noon + day / 2 - 3600, 0)) // 23:00
+  s = core.step(s, core.timing.pause(noon + day / 2 + 1800, 0)) // 00:30
+  const now = noon + day
+  assert.deepEqual(core.report(s, 'Yesterday', now), [{ name: 'Garden', seconds: 3600 }])
+  assert.deepEqual(core.report(s, 'Today', now), [{ name: 'Garden', seconds: 1800 }])
+  // Another entry is added by typing.
+  s = core.step(s, cmd.zoomTo(core.marked(s, 'EntriesMark')))
+  s = core.step(s, cmd.addLast())
+  s = core.step(s, cmd.setText(core.getCursor(s).id, '2026-12-16 09:00 – 09:15 House', 0, false))
+  // The project was renamed after its time was tracked.
+  s = core.step(s, cmd.setText(id, 'Allotment', 0, false))
+  const want = [{ name: 'Allotment', seconds: 5400 }, { name: 'House', seconds: 900 }]
+  assert.deepEqual(core.report(s, 'ThisWeek', now), want)
+  assert.deepEqual(core.report(s, 'LastMonth', now), [])
+  s = core.step(core.fresh(), cmd.replace(core.readBackup(core.save(s)).items))
+  assert.deepEqual(core.report(s, 'ThisMonth', now), want)
+})
+
+test('random commands for time tracking', () => {
+  let seed = 7
+  const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
+  let started = 0
+  let s = paste('A\n\tB\n\t\tc\n\t\td\n\t\t\te\n\t\t\tf\n\t\tg\nH\n\ti'), now = 1000
+  const wall = () => 1797336000 + Math.floor(now / 1000)
+  for (let i = 0; i < 1500; i++) {
+    now += rnd(20000)
+    const T = core.timing, page = core.panel(s, wall())
+    const id = rnd(9) ? core.view(s).rows[rnd(core.view(s).rows.length)]?.id ?? 0 : rnd(core.count(s))
+    const list = page.list?.id ?? id
+    const all = [T.toggleTimed(id), T.toggleSingle(id), T.togglePin(id), T.setLength(id, rnd(700)), T.track(id, wall(), now), T.begin(list, wall(), now),
+      T.track(list, wall(), now), T.begin(list, wall(), now), T.interrupt(now), T.uninterrupt(), T.tock(now), T.tock(now), T.write(), cmd.toggleDone(id, id), cmd.undo(), cmd.redo(),
+      cmd.zoomTo(id), rnd(3) ? T.tock(now) : cmd.zoomTo(null), cmd.duplicate(id, id), cmd.indent(id, id), cmd.enter(id, 1, 1),
+      rnd(5) ? T.tock(now) : T.pause(wall(), now), rnd(5) ? T.tock(now) : T.finish(wall(), now), rnd(9) ? T.tock(now) : cmd.delete(id, id)]
+    s = core.step(s, all[rnd(all.length)])
+    const p = core.panel(s, wall())
+    if (p.session && !page.session) { started++; assert.ok(p.tracking, 'a session needs tracking') }
+    if (i % 25 === 0) {
+      core.taskRows(s); core.sessions(s); core.report(s, 'AllTime', wall())
+      const text = core.save(s)
+      assert.equal(core.save(core.load(text)), text)
+    }
+  }
+  assert.ok(started > 3, `${started} sessions`)
+})

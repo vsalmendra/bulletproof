@@ -184,6 +184,8 @@ dialog dd { margin: 0; text-align: right; }
 #pane .options input[type=number] { width: 58px; }
 #pane input[type=number], #pane select { padding: 2px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 #pane input[type=checkbox] { accent-color: var(--accent); }
+#pane .reports { position: relative; }
+#pane .reports select { position: absolute; top: 10px; right: 0; }
 #pane .share { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; margin-top: 9px; }
 #pane .share .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden; }
 #pane .share .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
@@ -215,6 +217,7 @@ body.timed #page { padding-left: 62px; }
   #pane .big, #pane .estimate b, .task .time, .row[data-active] .pin { color: hsl(var(--hue, 0) 75% 58%); }
 }
 @media (min-width: 901px) {
+  body.withpane #notices { margin-right: 340px; }
   body.withpane #page { margin-right: max(340px, calc((100vw - 780px) / 2)); }
 }
 @media (max-width: 900px) {

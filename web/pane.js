@@ -10,7 +10,7 @@ const periods = [['Today', 'Today'], ['Yesterday', 'Yesterday'], ['This week', '
 
 export function makePane(page) {
   const box = $('pane')
-  let prefs = { open: false, minutes: false, period: 'Today', log: false }
+  let prefs = { open: false, minutes: false, period: 'Today', log: false, report: innerWidth > 900 }
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS))) } catch { /* start with the defaults */ }
   const set = change => {
     Object.assign(prefs, change)
@@ -92,7 +92,7 @@ export function makePane(page) {
       const s = el('section', { className: 'session' })
       if (p.session) {
         live.left = el('div', { className: 'big' })
-        live.task = el('div', { className: 'big task' })
+        live.task = el('div', { className: 'big' })
         live.taskName = el('div', { className: 'taskname' })
         live.mark = el('i')
         const nameBox = el('input', { className: 'title', value: p.session.name, ariaLabel: 'Session name' })
@@ -138,7 +138,9 @@ export function makePane(page) {
     const choose = el('select', { ariaLabel: 'Period', onchange: () => { set({ period: choose.value }); report() } },
       ...periods.map(([label, value]) => el('option', { textContent: label, value, selected: value === prefs.period })))
     live.report = el('div')
-    parts.push(el('section', {}, el('div', { className: 'line' }, el('h2', { textContent: 'Report' }), choose), live.report))
+    const reports = el('details', { open: prefs.report, ontoggle: () => set({ report: reports.open }) },
+      el('summary', { textContent: 'Report' }), choose, live.report)
+    parts.push(el('section', { className: 'reports' }, reports))
 
     // Sessions
     const all = core.sessions(page.state).reverse()

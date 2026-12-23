@@ -860,6 +860,8 @@ function beat() {
     store.changed(state)
     pane.draw()
   } else state = core.step(state, core.timing.tock(now))
+  // The running entry was deleted, or its text was changed to a finished one.
+  if (session && !pane.now().tracking) return run(core.timing.finish(wall(now), now), { focus: false })
   if (++beats % 30 === 0 && core.clockOf(state).pending) {
     state = core.step(state, core.timing.write())
     store.changed(state)
@@ -891,20 +893,8 @@ function own(first) {
     if (c.last && now - c.last > AWAY && core.panel(state, wall(now)).tracking) wasAway(c.last)
     if (open) store.changed(state)
   } else state = core.restart(state, now)
+  draw()
 }
-
-if (navigator.locks) {
-  let first = true
-  await new Promise(resolve => {
-    navigator.locks.request('bulletproof.clock', { ifAvailable: true }, lock => {
-      if (lock) own(true)
-      else first = false
-      resolve()
-      return lock ? new Promise(() => {}) : undefined
-    })
-  })
-  if (!first) navigator.locks.request('bulletproof.clock', () => { own(false); return new Promise(() => {}) })
-} else own(true)
 
 addEventListener('pagehide', () => {
   store.flush()
@@ -924,3 +914,10 @@ offerBackup()
 if (!matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
   run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
 }
+
+if (navigator.locks) {
+  navigator.locks.request('bulletproof.clock', { ifAvailable: true }, lock => {
+    if (lock) { own(true); return new Promise(() => {}) }
+    navigator.locks.request('bulletproof.clock', () => { own(false); return new Promise(() => {}) })
+  })
+} else own(true)

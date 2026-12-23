@@ -16,9 +16,25 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open. Restoring accepts those of other outliners too.
 
+- Track time on projects, and work through timed tasks. See below.
+
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
 Compared to Workflowy it leaves out sharing, sync, mirrors, boards, formatting, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+
+## Time tracking
+
+The clock in the bar opens a side pane. A project is an item at the top level, and time is tracked for the project of the page that is open.
+
+- **Entries.** Every tracked interval becomes an item under "Time tracking → Time entries", such as `2026-12-15 12:00 – 13:30 Garden`. The text is what counts: correct it, delete it, or type a new line, and the reports follow. Reports show the time for each project today, this week, last month and so on. Weeks start on Monday.
+- **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps.
+- **Sessions.** While its project is tracked, a list can have a session with a countdown. Its time goes to the first open task, or to the one chosen with ▶. Pausing ends the session. Each session is an item under "Time tracking → Sessions".
+
+Tracking goes on when the page is closed. A session goes on if the page is back within a minute, and otherwise ends when the page was last open. If several tabs are open, one of them counts.
+
+Counting time is not part of the undo history, and undoing an edit never changes counted time. Copies of an item start without time. Times are those of the clock on the wall, so an interval across a change to or from summer time is off by an hour.
+
+These data are metadata of the items: pairs of a key and a value, saved in backups as `_meta-` attributes. Keys that start with `own-` belong to one item and are not copied.
 
 ## What is proved
 
@@ -30,6 +46,10 @@ Compared to Workflowy it leaves out sharing, sync, mirrors, boards, formatting, 
 | `Markup.dfy`, `Opml.dfy` | Backup format | Reading a written outline gives back every item, with its text, note, state, metadata and place |
 | `Paste.dfy` | Clipboard | Pasted lines are nested exactly as their indentation shows |
 | `App.dfy` | State, commands and undo | No command can make the outline invalid. Undo gives back the outline from before the last command. The cursor is always at a visible row |
+| `Dates.dfy` | Dates and times | A date or number that is written can be read back |
+| `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children |
+| `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
+| `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. `Base.dfy` has one run-time check, which stops the program if a sequence has more than 2³² elements.
