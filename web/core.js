@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -92,11 +92,41 @@ export const command = {
   redo: () => K.create_Redo(),
 }
 
+const T = Timer.Command
+/** Commands for time tracking. Wall times are in seconds, others in milliseconds. */
+export const timing = {
+  toggleTimed: id => T.create_ToggleTimed(num(id)),
+  toggleSingle: id => T.create_ToggleSingle(num(id)),
+  togglePin: id => T.create_TogglePin(num(id)),
+  setLength: (id, minutes) => T.create_SetLength(num(id), num(minutes)),
+  resetTimes: id => T.create_ResetTimes(num(id)),
+  remove: id => T.create_DropItem(num(id)),
+  track: (id, wall, now) => T.create_Track(num(id), num(wall), num(now)),
+  pause: (wall, now) => T.create_Pause(num(wall), num(now)),
+  begin: (id, wall, now) => T.create_Begin(num(id), num(wall), num(now)),
+  finish: (wall, now) => T.create_Finish(num(wall), num(now)),
+  interrupt: now => T.create_Break(num(now)),
+  uninterrupt: () => T.create_Unbreak(),
+  tock: now => T.create_Tock(num(now)),
+  write: () => T.create_Write(),
+}
+
 const api = App.__default
-export const step = (state, cmd) => api.Step(state, cmd)
-export const fresh = () => api.Fresh()
-export const load = text => option(api.Load(toDafny(text)))
-export const save = state => fromDafny(api.Save(state))
+const clock = Timer.__default
+const app = state => state.dtor_app
+
+/** Runs a command of the outliner, or one for time tracking. */
+export const step = (state, cmd) => clock.Step(state, cmd instanceof K ? T.create_Edit(cmd) : cmd)
+export const fresh = () => clock.Start(api.Fresh(), num(0))
+export const load = text => { const a = option(api.Load(toDafny(text))); return a && clock.Start(a, num(0)) }
+export const save = state => fromDafny(api.Save(app(state)))
+/** Takes up the clock again after the page was closed at `last`. */
+export const resume = (state, last, pending, now, wall) => clock.Resume(app(state), num(last), num(pending), num(now), num(wall))
+/** The same outline, with a clock that starts to count now. */
+export const restart = (state, now) => clock.Start(app(state), num(now))
+/** Another version of the outline, with the time that was counted here. */
+export const carry = (state, other, now) => clock.Carry(state, app(other), num(now))
+export const clockOf = state => ({ last: state.dtor_last.toNumber(), pending: state.dtor_pending.toNumber() })
 
 const item = x => ({
   id: x.dtor_id.toNumber(), text: x.dtor_text, note: x.dtor_note,
@@ -105,30 +135,32 @@ const item = x => ({
 
 /** What to draw. */
 export function view(state) {
-  const title = option(api.Title(state))
+  const title = option(api.Title(app(state)))
   return {
     title: title && item(title),
-    crumbs: Array.from(api.Crumbs(state), item),
-    rows: Array.from(api.Rows(state), r => ({ ...item(r.dtor_item), level: r.dtor_level.toNumber(), parent: r.dtor_parent })),
-    hideDone: state.dtor_hideDone,
-    query: fromDafny(state.dtor_query),
+    crumbs: Array.from(api.Crumbs(app(state)), item),
+    rows: Array.from(api.Rows(app(state)), r => ({ ...item(r.dtor_item), level: r.dtor_level.toNumber(), parent: r.dtor_parent })),
+    hideDone: app(state).dtor_hideDone,
+    query: fromDafny(app(state).dtor_query),
     cursor: getCursor(state),
-    canUndo: state.dtor_past.length > 0,
-    canRedo: state.dtor_future.length > 0,
+    timed: clock.PageList(state).is_Some,
+    canUndo: app(state).dtor_past.length > 0,
+    canRedo: app(state).dtor_future.length > 0,
   }
 }
 
 export function getCursor(state) {
-  const c = state.dtor_cursor
+  const c = app(state).dtor_cursor
   if (c.is_Caret) return { id: c.dtor_id.toNumber(), field: c.dtor_field.is_NoteField ? 'note' : 'text', pos: c.dtor_pos.toNumber() }
   if (c.is_Range) return { anchor: c.dtor_anchor.toNumber(), head: c.dtor_head.toNumber() }
   return null
 }
 
-export const zoomOf = state => option(state.dtor_zoom)?.toNumber() ?? null
+export const zoomOf = state => option(app(state).dtor_zoom)?.toNumber() ?? null
 /** The position of the zoomed item. After saving and loading, it is its id. */
-export const zoomIndex = state => option(api.RootRow(state))?.toNumber() ?? null
-export const count = state => state.dtor_doc.dtor_items.length
+export const zoomIndex = state => option(api.RootRow(app(state)))?.toNumber() ?? null
+export const indexOf = (state, id) => app(state).dtor_doc.dtor_items.findIndex(x => x.dtor_id.eq(id))
+export const count = state => app(state).dtor_doc.dtor_items.length
 
 /** The items in a backup, or the reason why it cannot be read. */
 export function readBackup(text) {
@@ -136,9 +168,20 @@ export function readBackup(text) {
   return r.is_Good ? { items: r.dtor_items } : { error: fromDafny(r.dtor_why) }
 }
 
-export function copy(state, x, y) {
-  const c = option(api.Copy(state, num(x), num(y)))
+export function copy(state, x, y, cut = false) {
+  const c = option(api.Copy(app(state), num(x), num(y), cut))
   return c && { own: fromDafny(c.dtor_own), html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
+}
+
+/** A clipping as if it had been copied and not cut. */
+export function asCopy(own) {
+  let s = option(api.Load(toDafny(own)))
+  if (!s) return ''
+  const items = s.dtor_doc.dtor_items
+  if (!items.length) return ''
+  s = clock.Start(s, num(0))
+  const top = Array.from(items).filter(x => x.dtor_depth.isZero())
+  return copy(s, top[0].dtor_id, top.at(-1).dtor_id)?.own ?? ''
 }
 
 /** A text in pieces: plain text, tags and links. */
@@ -148,3 +191,52 @@ export const segments = text => Array.from(Text.__default.Segments(text), s => (
 
 export const backupDue = (now, since, declined, every, changed) =>
   api.BackupDue(num(now), num(since), num(declined), num(every), changed)
+
+// ----- Time tracking -----
+
+const itemOrNull = o => { const x = option(o); return x && { id: x.dtor_id.toNumber(), name: fromDafny(x.dtor_text) } }
+const taskRow = r => ({
+  id: r.dtor_id.toNumber(), active: r.dtor_active, pinned: r.dtor_pinned, step: r.dtor_step, single: r.dtor_single,
+  open: r.dtor_open, ms: r.dtor_ms.toNumber(), breaks: r.dtor_breaks.toNumber(), estimate: r.dtor_estimate.toNumber(),
+  session: fromDafny(r.dtor_session),
+})
+const session = x => ({
+  id: x.dtor_id.toNumber(), name: fromDafny(x.dtor_name), start: x.dtor_start.toNumber(),
+  end: option(x.dtor_end)?.toNumber() ?? null, spent: x.dtor_spent.toNumber(), planned: x.dtor_planned.toNumber(),
+  breaks: x.dtor_breaks.toNumber(), tasks: x.dtor_tasks.toNumber(),
+})
+
+/** The tasks of the timed list on the page, for the rows on screen. */
+export const taskRows = state => Array.from(clock.TaskRows(state), taskRow)
+/** Those that change every second. */
+export const liveRows = state => Array.from(clock.LiveRows(state), taskRow)
+
+export function panel(state, wall) {
+  const p = clock.PanelOf(state, num(wall))
+  const span = option(p.dtor_tracking), s = option(p.dtor_session)
+  return {
+    project: itemOrNull(p.dtor_project), list: itemOrNull(p.dtor_list),
+    tracking: span && { name: fromDafny(span.dtor_name), start: span.dtor_start.toNumber(), seconds: span.dtor_end.minus(span.dtor_start).toNumber() },
+    here: p.dtor_here, session: s && session(s), sessionList: itemOrNull(p.dtor_sessionList),
+    task: itemOrNull(p.dtor_task), taskMs: p.dtor_taskMs.toNumber(), canStart: p.dtor_canStart,
+    length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), allDone: p.dtor_allDone,
+  }
+}
+export const sessions = state => Array.from(clock.Sessions(state), session)
+export const report = (state, period, wall) =>
+  Array.from(clock.ReportFor(state, Entries.Period['create_' + period](), num(wall)), r => ({ name: fromDafny(r.dtor_name), seconds: r.dtor_seconds.toNumber() }))
+    .sort((a, b) => b.seconds - a.seconds)
+export const marked = (state, what) => option(clock.MarkedItem(state, Entries.__default[what]()))?.toNumber() ?? null
+export const isTimed = (state, id) => {
+  const s = app(state).dtor_doc.dtor_items
+  const x = s.find(i => i.dtor_id.eq(id))
+  return !!x && Outline.__default.Get(x.dtor_meta, toDafny('timed')).is_Some
+}
+
+export const taskHue = ms => clock.TaskHue(num(ms)).toNumber()
+export const sessionHue = (left, planned) => clock.SessionHue(num(left), num(planned)).toNumber()
+export const beeps = (planned, spent) => clock.Beeps(num(planned), num(spent)).toNumber()
+export const face = (ms, whole = false) => fromDafny(clock.Face(num(Math.trunc(ms)), whole))
+export const units = ms => fromDafny(clock.Units(num(ms)))
+export const dayText = wall => fromDafny(Dates.__default.DayText(num(wall)))
+export const clockText = wall => fromDafny(Dates.__default.ClockText(num(wall)))
