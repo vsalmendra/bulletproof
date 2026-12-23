@@ -53,7 +53,9 @@ The clock in the bar opens a side pane. A project is an item at the top level, a
 - **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps. A task is meant to take 10 minutes. Click its time, or choose "Edit time…" in its menu, to allot it another time or to correct the time spent on it. These changes are not part of the undo history.
 - **Sessions.** While its project is tracked, a list can have a session with a countdown. Its time goes to the first open task, or to the one chosen with ▶. Pausing ends the session. Each session is an item under "Time tracking → Sessions".
 
-Tracking goes on when the page is closed. A session goes on if the page is back within a minute, and otherwise ends when the page was last open. If several tabs are open, one of them counts.
+Tracking goes on when the page is closed. A session goes on if the page is back within a minute, and otherwise ends when the page was last open. The same happens when the computer sleeps for more than 5 minutes.
+
+The timer has no state of its own. What is being timed is in the items themselves: the running entry and the open session store when they began, and the time that is shown follows from the clock. So an item changes when timing starts, stops or moves to another task, and not every second. The one exception is a note of when the page was last open (`own-seen` on the running entry), which is written once a minute.
 
 Counting time is not part of the undo history, and undoing an edit never changes counted time. Copies of an item start without time. Times are those of the clock on the wall, so an interval across a change to or from summer time is off by an hour.
 

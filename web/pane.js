@@ -42,11 +42,10 @@ export function makePane(page) {
 
   // ----- Actions -----
 
-  const now = () => Date.now()
   const go = c => page.run(c)
-  const track = id => go(timing.track(id, page.wall(), now()))
-  const pause = () => go(timing.pause(page.wall(), now()))
-  const interrupt = () => go(timing.interrupt(now()))
+  const track = id => go(timing.track(id, page.wall()))
+  const pause = () => go(timing.pause(page.wall()))
+  const interrupt = () => go(timing.interrupt())
 
   // A button that acts on the second click.
   const twice = (label, sure, act, className = '') => {
@@ -111,12 +110,12 @@ export function makePane(page) {
           el('div', { className: 'buttons' },
             button(`Interruption${p.session.breaks ? ` (${p.session.breaks})` : ''}`, interrupt),
             button('−', () => go(timing.uninterrupt()), 'small', !p.session.breaks),
-            twice('End session', 'End it?', () => go(timing.finish(page.wall(), now())))))
+            twice('End session', 'End it?', () => go(timing.finish(page.wall())))))
         s.querySelector('.small').ariaLabel = 'Take back the last interruption'
       } else {
         s.append(el('h2', { textContent: 'Session' }),
           el('div', { className: 'buttons' },
-            button('Start session', () => go(timing.begin(p.list.id, page.wall(), now())), 'main', !p.canStart)))
+            button('Start session', () => go(timing.begin(p.list.id, page.wall())), 'main', !p.canStart)))
         if (!p.canStart) s.append(el('p', { className: 'hint', textContent: 'Track time on this project to start a session.' }))
       }
       if (p.list) {

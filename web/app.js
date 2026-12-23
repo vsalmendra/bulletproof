@@ -24,8 +24,6 @@ const rows = new Map() // key of a row, see core.js -> its element
 /** Runs a command, then draws the result and places the cursor. */
 function run(c, { focus = true, zoomed = false } = {}) {
   const before = core.zoomOf(state)
-  // Another tab counts the time, so this one must not count it again.
-  if (!store.owner) state = core.restart(state, Date.now())
   state = core.step(state, c)
   const after = core.zoomOf(state)
   if (after !== before && !zoomed) history.pushState({ zoom: after }, '')
@@ -355,7 +353,7 @@ const actions = {
     syncCursor()
     const t = target()
     if (!t) return
-    state = core.step(state, core.timing.giveRefs(...t, Date.now()))
+    state = core.step(state, core.timing.giveRefs(...t))
     store.changed(state)
     mirrorClip = core.copyMirrors(state, ...t)
     // The browser asks for what to copy, see copyOut.
@@ -664,7 +662,7 @@ function suggestMirrors(box, text, typed, end) {
     lastTyped = 0
     const rest = text.slice(0, start) + text.slice(end)
     state = core.step(state, cmd.setText(id, rest, core.toPoints(rest, start), false))
-    state = core.step(state, core.timing.giveRefs(x.id, x.id, Date.now()))
+    state = core.step(state, core.timing.giveRefs(x.id, x.id))
     run(cmd.putMirror(x.id, id))
   }, 0)
 }
@@ -776,7 +774,7 @@ document.addEventListener('pointerup', e => {
   endDrag()
   if (!drag) zoom(id)
   else if (drop && e.altKey) {
-    state = core.step(state, core.timing.giveRefs(x ?? id, y ?? id, Date.now()))
+    state = core.step(state, core.timing.giveRefs(x ?? id, y ?? id))
     run(cmd.mirrorTo(x ?? id, y ?? id, drop.id, drop.place))
   } else if (drop) run(cmd.moveTo(x ?? id, y ?? id, drop.id, drop.place))
 })
@@ -1043,7 +1041,7 @@ store.onOther = other => {
   if (zoomed !== null) next = core.step(next, cmd.zoomTo(zoomed))
   if (shown.query) next = core.step(next, cmd.search(shown.query))
   if (c && typeof c.id === 'number' && place(c.id) !== null) next = core.step(next, cmd.setCursor({ ...c, id: place(c.id) }))
-  state = store.owner ? core.carry(state, next, Date.now()) : core.restart(next, Date.now())
+  state = next
   for (const row of rows.values()) row.remove()
   rows.clear()
   const focused = document.activeElement?.closest('#outline, #title')
@@ -1051,6 +1049,9 @@ store.onOther = other => {
   draw()
   if (focused) placeCursor()
 }
+
+// Another tab noted that time is passing.
+store.onSeen = at => { state = core.step(state, core.timing.here(), at) }
 
 // ----- Time tracking -----
 
@@ -1107,58 +1108,67 @@ function editTime(id) {
   first.select()
 }
 
-/** Shows the time every second, and saves it now and then. */
-let beats = 0
-function beat() {
-  const { tracking, session } = pane.now()
-  if (!store.owner || !(tracking || session)) return pane.tick()
-  const { last: before, pending } = core.clockOf(state), now = Date.now()
-  if (now - before > AWAY && session) {
-    // The computer slept. That is the same as closing the page.
-    state = core.resume(state, before, pending, now, wall(now))
-    store.changed(state)
-    pane.draw()
-  } else state = core.step(state, core.timing.tock(now))
-  // The running entry was deleted, or its text was changed to a finished one.
-  if (session && !pane.now().tracking) return run(core.timing.finish(wall(now), now), { focus: false })
-  if (++beats % 30 === 0 && core.clockOf(state).pending) {
-    state = core.step(state, core.timing.write())
-    store.changed(state)
-  } else if (beats % 5 === 0) store.saveClock(state)
-  if (now - before > AWAY && tracking) wasAway(before)
-  pane.tick()
+// What is being timed is in the outline, with the moments when it began and
+// when the page was last open. The page only notes that time passes. Tracking
+// goes on while the page is closed or the computer sleeps, but a session ends.
+// After a long time the person can choose to leave that time out.
+const AWAY = 5 * 60000
+const CLOSED = 60000
+
+/** Notes that time passes. A session ends if the page was last open longer ago than `gap`. */
+function pass(gap) {
+  const now = Date.now(), seen = core.lastSeen(state)
+  const next = core.step(state, core.timing.tock(gap, wall(now)), now)
+  if (next === state) return
+  state = next
+  store.changed(state)
+  if (seen === null || now - seen <= gap) return
+  draw()
+  if (now - seen > AWAY && core.panel(state, wall(now)).tracking) wasAway(seen)
 }
 
-// Tracking goes on while the page is closed or the computer sleeps. After a
-// long time the person can choose to leave that time out.
-const AWAY = 5 * 60000
+/** Runs every second. */
+function beat() {
+  if (store.owner) pass(AWAY)
+  pane.tick()
+  const { tracking, session } = pane.now()
+  // The running entry was deleted, or its text was changed to a finished one.
+  if (store.owner && session && !tracking) run(core.timing.finish(wall()), { focus: false })
+}
+
 function wasAway(since) {
   const at = wall(since)
   const day = core.dayText(at) === core.dayText(wall()) ? '' : core.dayText(at) + ' '
   notice('away', `Tracking went on while you were away since ${day}${core.clockText(at)}.`, [
-    [`Stop at ${core.clockText(at)}`, () => run(core.timing.pause(at, core.clockOf(state).last), { focus: false })],
+    [`Stop at ${core.clockText(at)}`, () => run(core.timing.pause(at), { focus: false })],
     ['Keep the time', () => {}],
   ])
 }
 
-/** Takes over the clock. Only one tab counts, so that no time counts twice. */
-function own(first) {
+/** Makes this the tab that notes the time. */
+function own() {
   store.owner = true
-  const now = Date.now()
-  const c = store.clock()
-  if (first) {
-    const open = !!core.panel(state, wall(now)).session
-    state = core.resume(state, c.last, c.pending, now, wall(now))
-    if (c.last && now - c.last > AWAY && core.panel(state, wall(now)).tracking) wasAway(c.last)
-    if (open) store.changed(state)
-  } else state = core.restart(state, now)
+  const old = store.oldTimer()
+  if (old) {
+    state = core.takeOver(state, old.last, old.pending)
+    store.changed(state)
+  }
+  pass(CLOSED)
+  if (old) store.dropOldTimer()
   draw()
 }
 
-addEventListener('pagehide', () => {
+/** Saves everything, because the page may be closed next. */
+function leave() {
+  const now = Date.now(), seen = core.lastSeen(state)
+  if (store.owner && seen !== null && now - seen >= 1000 && now - seen <= AWAY) {
+    state = core.step(state, core.timing.here(), now)
+    store.changed(state)
+  }
   store.flush()
-  store.saveClock(state)
-})
+}
+addEventListener('pagehide', leave)
+document.addEventListener('visibilitychange', () => { if (document.hidden) leave() })
 
 // ----- New versions of the page -----
 
@@ -1172,9 +1182,8 @@ watchForUpdates({
     && !notices.has('away') && document.activeElement !== $('search') && !document.activeElement?.closest?.('.pane'),
   place() {
     syncCursor()
-    store.flush()
+    leave()
     if (!store.safe) return null
-    store.saveClock(state)
     const c = shown.cursor
     return {
       zoom: core.zoomIndex(state), hideDone: shown.hideDone, query: shown.query, scroll: scrollY, calendar: calendar.open,
@@ -1212,7 +1221,8 @@ if (!before && !matchMedia('(pointer: coarse)').matches && core.count(state) ===
 
 if (navigator.locks) {
   navigator.locks.request('bulletproof.clock', { ifAvailable: true }, lock => {
-    if (lock) { own(true); return new Promise(() => {}) }
-    navigator.locks.request('bulletproof.clock', () => { own(false); return new Promise(() => {}) })
+    if (lock) { own(); return new Promise(() => {}) }
+    // What the other tab saved when it closed gets here first.
+    navigator.locks.request('bulletproof.clock', () => { setTimeout(own, 500); return new Promise(() => {}) })
   })
-} else own(true)
+} else own()

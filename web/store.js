@@ -6,7 +6,7 @@ import { command as cmd } from './core.js'
 const OUTLINE = 'bulletproof.outline'
 const VIEW = 'bulletproof.view'
 const BACKUP = 'bulletproof.backup'
-const TIMER = 'bulletproof.timer'
+const TIMER = 'bulletproof.timer' // from older versions
 const DAMAGED = 'bulletproof.damaged'
 const DAY = 86400000
 
@@ -20,6 +20,10 @@ let written = null // the text that is in storage
 let timer = 0
 let failed = false
 
+// An outline without the note of when the page was last open.
+const SEEN = / _meta-own-seen="(\d*)"/g
+const still = text => text?.replace(SEEN, '')
+
 export const store = {
   choices: [['Every day', DAY], ['Every week', 7 * DAY], ['Every month', 30 * DAY], ['Never', 0]],
   // `since` is the time of the last backup, or of the first change without one.
@@ -27,6 +31,7 @@ export const store = {
   damaged: null,
   onFail: () => {},
   onOther: () => {},
+  onSeen: () => {},
 
   /** The saved state, or a new one. */
   open() {
@@ -72,7 +77,6 @@ export const store = {
         }
         if (first) navigator.storage?.persist?.()
       }
-      this.saveClock(current)
       localStorage.setItem(VIEW, JSON.stringify({ zoom: core.zoomIndex(current), hideDone: core.view(current).hideDone }))
       dirty = false
       if (failed) { failed = false; this.onFail(false) }
@@ -86,13 +90,13 @@ export const store = {
   /** Whether everything is in the browser's storage. */
   get safe() { return !dirty && !failed && this.damaged === null },
 
-  /** Where the clock is. It is saved often, so that closing the page loses no time. */
-  saveClock(state) {
-    if (!this.owner) return
-    try { localStorage.setItem(TIMER, JSON.stringify(core.clockOf(state))) } catch { /* reported for the outline */ }
+  owner: false, // whether this tab is the one that notes the passing time
+  /** Older versions kept a part of the time here and not in the outline. */
+  oldTimer() { const { last, pending } = readJson(TIMER); return last > 0 ? { last, pending: pending ?? 0 } : null },
+  dropOldTimer() {
+    this.flush()
+    if (this.safe) try { localStorage.removeItem(TIMER) } catch { /* it has no effect any more */ }
   },
-  clock() { const c = readJson(TIMER); return { last: c.last ?? 0, pending: c.pending ?? 0 } },
-  owner: false, // whether this tab is the one that counts time
 
   saveBackup() { try { localStorage.setItem(BACKUP, JSON.stringify(this.backup)) } catch { /* the outline matters more */ } },
   backedUp() {
@@ -116,6 +120,13 @@ addEventListener('storage', e => {
   if (e.key === BACKUP) Object.assign(store.backup, readJson(BACKUP))
   if (e.key !== OUTLINE || e.newValue === null || e.newValue === written) return
   if (dirty && current && core.save(current) !== written) return store.flush()
+  if (still(e.newValue) === still(written)) {
+    // Only time has passed there, so this tab keeps its undo history.
+    written = e.newValue
+    const at = [...written.matchAll(SEEN)].at(-1)
+    if (at) store.onSeen(Number(at[1]))
+    return
+  }
   let state = null
   try { state = core.load(e.newValue) } catch (error) { console.error(error) }
   if (!state) return

@@ -129,8 +129,8 @@ test('entries across midnight, typed by hand, and saved in a backup', () => {
   const day = 86400, noon = Date.UTC(2026, 11, 15, 12) / 1000
   let s = paste('Garden\nHouse')
   const id = core.view(s).rows[0].id
-  s = core.step(s, core.timing.track(id, noon + day / 2 - 3600, 0)) // 23:00
-  s = core.step(s, core.timing.pause(noon + day / 2 + 1800, 0)) // 00:30
+  s = core.step(s, core.timing.track(id, noon + day / 2 - 3600)) // 23:00
+  s = core.step(s, core.timing.pause(noon + day / 2 + 1800)) // 00:30
   const now = noon + day
   assert.deepEqual(core.report(s, 'Yesterday', now), [{ name: 'Garden', seconds: 3600 }])
   assert.deepEqual(core.report(s, 'Today', now), [{ name: 'Garden', seconds: 1800 }])
@@ -150,28 +150,35 @@ test('entries across midnight, typed by hand, and saved in a backup', () => {
 test('random commands for time tracking', () => {
   let seed = 7
   const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
-  let started = 0
+  let started = 0, began = null, checked = 0
   let s = paste('A\n\tB\n\t\tc\n\t\td\n\t\t\te\n\t\t\tf\n\t\tg\nH\n\ti'), now = 1000
+  const known = new Set()
   const wall = () => 1797336000 + Math.floor(now / 1000)
   for (let i = 0; i < 1200; i++) {
     now += rnd(20000)
-    const T = core.timing, page = core.panel(s, wall())
+    const T = core.timing, page = core.panel(s, wall(), now)
     const id = rnd(9) ? core.view(s).rows[rnd(core.view(s).rows.length)]?.id ?? 0 : rnd(core.count(s))
     const list = page.list?.id ?? id
-    const all = [T.toggleTimed(id), T.toggleSingle(id), T.togglePin(id), T.setLength(id, rnd(700)), T.track(id, wall(), now), T.begin(list, wall(), now),
-      T.track(list, wall(), now), T.begin(list, wall(), now), T.interrupt(now), T.uninterrupt(), T.tock(now), T.tock(now), T.write(), cmd.toggleDone(id, id), cmd.undo(), cmd.redo(),
-      cmd.zoomTo(id), rnd(3) ? T.tock(now) : cmd.zoomTo(null), cmd.duplicate(id, id), cmd.indent(id, id), cmd.enter(id, 1, 1),
-      rnd(5) ? T.tock(now) : T.pause(wall(), now), rnd(5) ? T.tock(now) : T.finish(wall(), now), rnd(9) ? T.tock(now) : cmd.delete(id, id)]
-    s = core.step(s, all[rnd(all.length)])
-    const p = core.panel(s, wall())
+    const all = [T.toggleTimed(id), T.toggleSingle(id), T.togglePin(id), T.setLength(id, rnd(700)), T.track(id, wall()), T.begin(list, wall()),
+      T.track(list, wall()), T.begin(list, wall()), T.interrupt(), T.uninterrupt(), T.tock(300000, wall()), T.tock(300000, wall()), T.here(), cmd.toggleDone(id, id), cmd.undo(), cmd.redo(),
+      cmd.zoomTo(id), rnd(3) ? T.tock(300000, wall()) : cmd.zoomTo(null), cmd.duplicate(id, id), cmd.indent(id, id), cmd.enter(id, 1, 1),
+      rnd(5) ? T.tock(300000, wall()) : T.pause(wall()), rnd(5) ? T.tock(300000, wall()) : T.finish(wall()), rnd(9) ? T.tock(300000, wall()) : cmd.delete(id, id)]
+    // Most of the time there is a session.
+    const start = [T.toggleTimed(id), cmd.zoomTo(id), T.track(list, wall()), T.begin(list, wall())]
+    s = core.step(s, page.session || !rnd(4) ? all[rnd(all.length)] : page.canStart ? start[3] : page.list ? start[2] : start[rnd(2)], now)
+    const p = core.panel(s, wall(), now)
     if (p.session && !page.session) { started++; assert.ok(p.tracking, 'a session needs tracking') }
+    // Whatever happens in between, a session has the time since it began.
+    if (p.session && p.session.id !== page.session?.id && !known.has(p.session.id)) { began = now; known.add(p.session.id) }
+    if (p.session) { checked++; assert.equal(p.session.spent, now - began) }
     if (i % 25 === 0) {
-      core.taskRows(s); core.sessions(s); core.report(s, 'AllTime', wall())
+      core.taskRows(s, now); core.sessions(s, now); core.report(s, 'AllTime', wall())
       const text = core.save(s)
       assert.equal(core.save(core.load(text)), text)
     }
   }
   assert.ok(started > 3, `${started} sessions`)
+  assert.ok(checked > 200, `${checked} checks`)
 })
 
 test('dates in items', () => {
@@ -256,28 +263,97 @@ test('tags are found as a whole', () => {
 
 test('the time of a task by hand', () => {
   const { timing } = core, MIN = 60000, wall = 1797336000
+  let now = 0
   let s = core.step(paste('List\n  a\n    b\n  c'), core.timing.toggleTimed(core.view(paste('List\n  a\n    b\n  c')).rows[0].id))
   const [list, a, b, c] = core.view(s).rows.map(r => r.id)
   s = core.step(s, cmd.zoomTo(list))
-  const row = id => core.taskRows(s).find(r => r.id === id)
-  assert.equal(core.panel(s, wall).minutes, 20)
-  s = core.step(s, timing.setAllotted(c, 45))
-  assert.deepEqual([core.panel(s, wall).minutes, row(c).estimate, row(b).estimate, row(a).leaf], [55, 45, 10, false])
-  s = core.step(s, timing.track(list, wall, 0))
-  s = core.step(s, timing.begin(list, wall, 0))
-  s = core.step(s, timing.tock(MIN))
+  const row = id => core.taskRows(s, now).find(r => r.id === id)
+  assert.equal(core.panel(s, wall, now).minutes, 20)
+  s = core.step(s, timing.setAllotted(c, 45), now)
+  assert.deepEqual([core.panel(s, wall, now).minutes, row(c).estimate, row(b).estimate, row(a).leaf], [55, 45, 10, false])
+  s = core.step(s, timing.track(list, wall), now)
+  s = core.step(s, timing.begin(list, wall), now)
+  now = MIN
   assert.equal(row(b).ms, MIN)
   // Time that was counted but not written yet is replaced, and stays in the session.
-  s = core.step(s, timing.setTime(b, 5 * MIN))
-  assert.deepEqual([row(b).ms, row(a).ms, core.panel(s, wall).session.spent], [5 * MIN, 5 * MIN, MIN])
-  s = core.step(s, timing.tock(2 * MIN))
+  s = core.step(s, timing.setTime(b, 5 * MIN), now)
+  assert.deepEqual([row(b).ms, row(a).ms, core.panel(s, wall, now).session.spent], [5 * MIN, 5 * MIN, MIN])
+  now = 2 * MIN
   assert.equal(row(b).ms, 6 * MIN)
   // The total of an item includes the items under it.
-  s = core.step(s, timing.setTime(a, 8 * MIN))
+  s = core.step(s, timing.setTime(a, 8 * MIN), now)
   assert.deepEqual([row(a).ms, row(b).ms], [8 * MIN, 6 * MIN])
-  s = core.step(s, timing.setTime(a, MIN))
+  s = core.step(s, timing.setTime(a, MIN), now)
   assert.equal(row(a).ms, 6 * MIN)
-  s = core.load(core.save(core.step(s, timing.setAllotted(b, 0))))
+  s = core.load(core.save(core.step(s, timing.setAllotted(b, 0), now)))
   assert.equal(core.panel(core.step(s, cmd.zoomTo(0)), wall).minutes, 55)
   assert.equal(core.taskHue(45 * MIN, 45), core.taskHue(10 * MIN))
+})
+
+test('what is being timed is kept in the outline', () => {
+  const { timing } = core, MIN = 60000, GAP = 5 * MIN, began = 1.7e12
+  const wall = now => 1797336000 + Math.floor((now - began) / 1000)
+  let s = paste('List\n  a\n  b'), now = began
+  const [list, a, b] = core.view(s).rows.map(r => r.id)
+  const go = c => { s = core.step(s, c, now) }
+  const row = id => core.taskRows(s, now).find(r => r.id === id)
+  const spent = () => core.panel(s, wall(now), now).session?.spent
+  go(timing.toggleTimed(list)); go(cmd.zoomTo(list)); go(timing.track(list, wall(now))); go(timing.begin(list, wall(now)))
+
+  // Nothing changes while time passes, except a note once a minute.
+  let writes = 0, texts = new Set()
+  for (let i = 0; i < 600; i++) {
+    now += 1000
+    const before = s
+    go(timing.tock(GAP, wall(now)))
+    if (s !== before) { writes++; texts.add(core.save(s).replace(/ _meta-own-seen="\d+"/, '')) }
+  }
+  assert.deepEqual([writes, texts.size, spent(), row(a).ms], [10, 1, 10 * MIN, 10 * MIN])
+  assert.equal(core.save(s).match(/own-seen/g).length, 1)
+
+  // Everything is there after loading, as if nothing had happened.
+  now += 30000
+  s = core.step(core.load(core.save(s)), cmd.zoomTo(0), now)
+  assert.deepEqual([spent(), core.taskRows(s, now)[0].ms], [10.5 * MIN, 10.5 * MIN])
+  const ids = core.taskRows(s, now).map(r => r.id)
+
+  // Undo takes back the edit and not the time.
+  go(cmd.toggleDone(ids[0], ids[0]))
+  now += MIN
+  go(cmd.undo())
+  assert.deepEqual([row(ids[0]).ms, row(ids[1]).ms, spent()], [10.5 * MIN, MIN, 11.5 * MIN])
+  go(timing.tock(GAP, wall(now)))
+
+  // Asleep for hours: the session ends when the page was last open.
+  const text = core.save(s), left = now
+  now += 180 * MIN
+  assert.equal(spent(), 11.5 * MIN)
+  go(timing.tock(GAP, wall(now)))
+  assert.equal(spent(), undefined)
+  assert.ok(core.panel(s, wall(now), now).tracking)
+  const [done] = core.sessions(s, now)
+  assert.deepEqual([done.spent, done.end], [11.5 * MIN, wall(left)])
+  assert.doesNotMatch(core.save(s), /own-since/)
+
+  // The clock was set back: what was counted stays, and counting goes on.
+  s = core.load(text)
+  now = left - 60 * MIN
+  go(timing.tock(GAP, wall(now)))
+  now += MIN
+  assert.equal(spent(), 12.5 * MIN)
+})
+
+test('a timer from an older version goes on', () => {
+  const { timing } = core, MIN = 60000, now = 1.7e12, wall = 1797336000
+  let s = paste('List\n  a')
+  const list = core.view(s).rows[0].id
+  for (const c of [timing.toggleTimed(list), timing.track(list, wall), timing.begin(list, wall)]) s = core.step(s, c, now)
+  const old = core.save(s).replace(/ _meta-own-(since|seen)="\d+"/g, '')
+  assert.notEqual(old, core.save(s))
+  s = core.takeOver(core.load(old), now + 3 * MIN, 20000)
+  const at = now + 3 * MIN + 5000
+  s = core.step(s, timing.tock(MIN, wall + 185), at)
+  assert.equal(core.panel(s, wall + 185, at).session.spent, 25000)
+  // It is taken over once.
+  assert.equal(core.save(core.takeOver(s, now, 1000)), core.save(s))
 })
