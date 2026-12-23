@@ -105,6 +105,57 @@ test('two devices that write at the same time', async ({ browser }) => {
   await shows(two, ['a1', b, 'c2'])
 })
 
+test('nothing is lost if Google accepts the same change twice', async ({ browser }) => {
+  const one = await device(browser)
+  await write(one, 'a', 'b', 'c')
+  await connect(one)
+  const two = await device(browser)
+  await connect(two)
+  const three = await device(browser)
+  await connect(three)
+  await shows(three, ['a', 'b', 'c'])
+  await type(one, 'a', '1')
+  await saveNow(one)
+  await expect.poll(() => names(drive).length).toBe(2)
+  await saveNow(three) // it reads what will be gone
+  await shows(three, ['a1', 'b', 'c'])
+  // Two did not see that file yet, and its own takes the place of it.
+  let id = drive.all.find(f => f.name === 'change 2.json').id
+  drive.broken = (q, act, fail, route, context) => {
+    if (!id || context !== two.context()) return 'go on'
+    if (q.url().includes(`/files/${id}`)) return fail(404)
+    if (q.method() === 'POST' && q.url().includes('/upload')) { drive.files.delete(id); id = null }
+    return 'go on'
+  }
+  await type(two, 'c', '2')
+  await saveNow(two)
+  for (const page of [one, two, three]) {
+    await expect.poll(async () => { await saveNow(page); return texts(page) }, { timeout: 15000 }).toEqual(['a1', 'b', 'c2'])
+  }
+  const four = await device(browser)
+  await connect(four)
+  await shows(four, ['a1', 'b', 'c2'])
+})
+
+test('undo takes back only what this device did', async ({ browser }) => {
+  const one = await device(browser)
+  await write(one, 'a', 'b')
+  await connect(one)
+  const two = await device(browser)
+  await connect(two)
+  await shows(two, ['a', 'b'])
+  await type(one, 'a', '1')
+  await type(two, 'b', '2')
+  await saveNow(two)
+  await expect.poll(() => names(drive).length).toBe(2)
+  await saveNow(one)
+  await shows(one, ['a1', 'b2'])
+  await one.keyboard.press('Control+Z')
+  await shows(one, ['a', 'b2'])
+  await saveNow(one)
+  await expect.poll(async () => { await saveNow(two); return texts(two) }, { timeout: 15000 }).toEqual(['a', 'b2'])
+})
+
 test('two outlines are put together', async ({ browser }) => {
   const one = await device(browser), two = await device(browser)
   await write(one, 'a')

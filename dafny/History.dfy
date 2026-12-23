@@ -715,14 +715,6 @@ module History {
     r := Receive(m, change);
   }
 
-  // What is stored, for a page whose items are numbered as in `shown`.
-  function Behind(stored: Log, shown: Log): (r: Log)
-    requires Good(stored) && Good(shown) && stored.tab == shown.tab && stored.next <= shown.next
-    ensures Good(r) && r.table == stored.table && r.names == shown.names
-  {
-    Log(stored.tab, shown.next, stored.table, shown.names, [], [])
-  }
-
   // ----- Checkpoints -----
 
   // A checkpoint is worth its cost when many changes have to be read, or when

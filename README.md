@@ -15,8 +15,8 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Mirrors: the same item in several places. See below.
 - Search that ignores case, in Latin, Greek and Cyrillic.
-- When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running. The undo history starts anew.
-- Undo and redo for everything, including a restore.
+- When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running.
+- Undo and redo for everything, including a restore. The history is still there after a reload, and only takes back your own changes and not those of other tabs and devices.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
 
@@ -78,6 +78,7 @@ The outline is a log of changes in the browser's database (IndexedDB). Every ite
 - Saving after typing stores one item and not the whole outline.
 - Tabs share one numbered log. The database lets one tab at a time add the next change. A tab that did not know the latest one takes it over first, so changes in several tabs are put together. If two change the same item, the later save wins for that item.
 - Now and then the log is put together in a checkpoint. The checkpoint before is kept, with the changes after it, and older ones are removed.
+- The log is also the undo history. Taking a step back writes new versions, in which only what the step changed goes back. What another tab or device changed since then stays.
 - What was typed just before closing is noted in `localStorage`, in case the database gets it too late.
 - An outline from an older version, which was one text in `localStorage`, is taken over the first time, and that text is left as it was.
 
@@ -115,6 +116,7 @@ To run your own copy, make an OAuth client ID for a web application in the Googl
 | `Place.dfy`, `Sort.dfy` | The order of items as numbers | The numbers put the items in the order of the outline |
 | `Rows.dfy` | From versions to an outline | Any set of versions gives a valid outline with every item once, even if devices moved items into each other |
 | `History.dfy` | Saving and reading the log | Reading gives back the outline that was saved. A change has only versions that are new, and nothing of other tabs is lost when changes are put together |
+| `Undo.dfy` | Undo on the log | Taking a step back gives what was there before it. A part of an item that someone else changed since then stays as it is. Redo gives back what undo took away |
 | `Sync.dfy` | Files on Google Drive | A device that reads the chosen files has every change. Removing old files never removes one that is needed |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 

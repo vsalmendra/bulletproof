@@ -155,6 +155,26 @@ module Sync {
     }
   }
 
+  // The numbers that more than one file has. Google should not let that happen,
+  // and if it does, a device may have read only one of them.
+  method Twice(s: seq<File>) returns (r: seq<nat>)
+    ensures forall n :: n in r <==> exists i, j :: 0 <= i < j < |s| && !s[i].whole && !s[j].whole && s[i].n == n && s[j].n == n
+  {
+    var top := Last(s);
+    var seen := new bool[top + 1](_ => false);
+    r := [];
+    for k := 0 to |s|
+      invariant forall n :: 0 <= n <= top ==> (seen[n] <==> exists i :: 0 <= i < k && !s[i].whole && s[i].n == n)
+      invariant forall n :: n in r <==> exists i, j :: 0 <= i < j < k && !s[i].whole && !s[j].whole && s[i].n == n && s[j].n == n
+    {
+      assert s[k] in s;
+      if !s[k].whole {
+        if seen[s[k].n] { r := r + [s[k].n]; }
+        seen[s[k].n] := true;
+      }
+    }
+  }
+
   // Files that can go: those that an old checkpoint makes unnecessary. Devices
   // that were away for less than `minAge` can still go on with the changes.
   method ToRemove(s: seq<File>, minAge: nat, max: nat) returns (r: seq<File>)

@@ -95,3 +95,25 @@ test('damaged versions are refused', () => {
     }
   } finally { console.error = err }
 })
+
+test('undo keeps what others changed, part by part', () => {
+  const { l } = begin(text)
+  // This device moves b and renames it. Another one adds a note to it.
+  const o = log.open(log.receive(log.start(2), log.everything(l)))
+  const s = core.fromItems(o.items)
+  const b = itemsOf(s).find(x => core.fromDafny(x.dtor_text) === 'b').dtor_id.toNumber()
+  const moved = log.save(o.log, itemsOf(core.step(core.step(s, cmd.moveDown(b, b)), cmd.setText(b, 'B', 1, false))))
+  const step = log.readStep(JSON.parse(JSON.stringify(log.writeStep(log.stepOf(o.log, moved.change)))))
+  const theirs = change(moved.log, 3, id => cmd.setNote(id('B'), 'note', 4, false)).change
+  const now = log.receive(moved.log, theirs)
+  assert.deepEqual(opened(now), ['a', '  c', '    d', '  B', 'e'])
+  const back = log.receive(now, log.takeBack(now, step, false))
+  assert.deepEqual(opened(back), ['a', '  b', '  c', '    d', 'e'])
+  assert.equal(core.fromDafny(log.open(back).items[1].dtor_note), 'note')
+  const again = log.receive(back, log.takeBack(back, step, true))
+  assert.deepEqual(opened(again), ['a', '  c', '    d', '  B', 'e'])
+  // What was changed again by someone else has nothing to go back to.
+  const later = log.receive(moved.log, change(moved.log, 3, id => cmd.setText(id('B'), 'theirs', 6, false)).change)
+  assert.deepEqual(opened(log.receive(later, log.takeBack(later, step, false))), ['a', '  theirs', '  c', '    d', 'e'])
+  assert.equal(log.readStep([[{ id: [1, 1] }]]), null)
+})

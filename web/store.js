@@ -45,10 +45,45 @@ let timer = 0
 let failed = false
 let fresh = false // whether the database is new
 
+// What happened to the outline, for the undo history in the log. A `step` can be
+// undone, `more` belongs to the step before it, and `rest` cannot be undone, such
+// as counted time.
+const itemsOf = state => state.dtor_doc.dtor_items
+let last = null // the state up to which `happened` has everything
+let happened = []
+let opened = null // the outline as it was read
+function add(kind, items) {
+  const end = happened.at(-1)
+  if (end && (kind === 'rest' ? end[0] === 'rest' : kind === 'more' && end[0] !== 'rest' && end[0] !== 'undo' && end[0] !== 'redo')) end[1] = items
+  else happened.push([kind, items])
+}
+function compare() {
+  const was = last, now = store.state()
+  last = now
+  if (!was || was === now) return
+  const past = now.dtor_past, items = itemsOf(now)
+  if (!now.dtor_made.eq(was.dtor_made)) {
+    const before = itemsOf(past[past.length - 1])
+    if (before !== itemsOf(was)) add('rest', before)
+    add('step', items)
+  } else if (past.length !== was.dtor_past.length) add(past.length < was.dtor_past.length ? 'undo' : 'redo', items)
+  else if (items !== itemsOf(was)) add(past === was.dtor_past ? 'more' : 'rest', items)
+}
+
 const journal = makeJournal({
-  items: () => store.state().dtor_doc.dtor_items,
+  changes() {
+    compare()
+    const list = happened
+    happened = []
+    return list
+  },
   async quiet() { while (store.busy()) await sleep(200) },
-  show: (items, again) => store.onOther(core.fromItems(items), again),
+  show(items, again) {
+    store.onOther(core.fromItems(items), again)
+    // Bringing mirrors in line may have changed something more.
+    last = store.state()
+    if (itemsOf(last) !== items) happened.push(['rest', itemsOf(last)])
+  },
   seen,
   changed: () => store.onStored(),
 })
@@ -77,12 +112,21 @@ export const store = {
   drive: journal.drive,
   onLate: () => {},
 
+  /** Tells where the state of the page is. */
+  begin(state) {
+    this.state = state
+    last = state()
+    if (opened && itemsOf(last) !== opened) happened.push(['rest', itemsOf(last)])
+    opened = null
+  },
+
   /** The saved state, or a new one. */
   async open() {
     let state
     try {
       const { items, bad, created } = await journal.open(() => this.older().dtor_doc.dtor_items)
       state = core.fromItems(items)
+      opened = items
       fresh = created
       if (bad.length) {
         // A page with a part of the outline is better than none.
@@ -128,7 +172,18 @@ export const store = {
     return { text, forget: () => localStorage.setItem(MOVED, mark(text)) }
   },
 
+  /** The history of the log, for when the page has none. These give the number
+      of an item that changed, or null. */
+  undo() { return this.step(journal.undo) },
+  redo() { return this.step(journal.redo) },
+  step(f) {
+    const id = f()
+    this.changed()
+    return id
+  },
+
   changed() {
+    compare()
     edits++
     clearTimeout(timer)
     timer = setTimeout(() => this.flush(), 300)

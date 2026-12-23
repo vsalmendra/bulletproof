@@ -34,10 +34,11 @@ module App {
 
   // The same item can be on the page more than once, because an unfolded mirror
   // has the rows of its original under it. `at` says where the cursor is: the
-  // mirrors that it is under, outermost first.
+  // mirrors that it is under, outermost first. `made` counts the changes that
+  // can be undone.
   datatype State = State(
     doc: Doc, cursor: Cursor, zoom: Option<nat>, at: seq<nat>, hideDone: bool, query: string,
-    past: seq<Snapshot>, future: seq<Snapshot>, group: Group)
+    past: seq<Snapshot>, future: seq<Snapshot>, group: Group, made: nat)
 
   ghost predicate Good(a: State)
   {
@@ -408,11 +409,11 @@ module App {
     requires Good(a) && Valid(doc)
     ensures Good(r) && r.doc == doc
     ensures doc != a.doc && (group.NoGroup? || group != a.group) ==>
-              |r.past| > 0 && r.past[|r.past| - 1] == Now(a)
+              |r.past| > 0 && r.past[|r.past| - 1] == Now(a) && r.made == a.made + 1
   {
     if doc == a.doc then a.(cursor := cursor)
     else if group.Typing? && group == a.group then a.(doc := doc, cursor := cursor, future := [])
-    else a.(doc := doc, cursor := cursor, group := group, future := [], past := Remember(a.past, Now(a)))
+    else a.(doc := doc, cursor := cursor, group := group, future := [], past := Remember(a.past, Now(a)), made := a.made + 1)
   }
 
   function UndoLast(a: State): (r: State)
@@ -938,7 +939,7 @@ module App {
   function Fresh(): (r: State)
     ensures Good(r)
   {
-    State(Doc([Blank(0)], 1), Nowhere, None, [], false, "", [], [], NoGroup)
+    State(Doc([Blank(0)], 1), Nowhere, None, [], false, "", [], [], NoGroup, 0)
   }
 
   // The state for a saved outline, or None if the text is not one.
@@ -947,7 +948,7 @@ module App {
   {
     match Opml.Read(file)
     case Bad(_) => None
-    case Good(items) => Some(State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup))
+    case Good(items) => Some(State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup, 0))
   }
 
   // The state for items that come from the log.
@@ -956,7 +957,7 @@ module App {
     ensures Good(r) && (|items| > 0 ==> r.doc.items == items)
   {
     // An outline always has a line to type on.
-    if |items| == 0 then Fresh() else State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup)
+    if |items| == 0 then Fresh() else State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup, 0)
   }
 
   function Save(a: State): string

@@ -182,10 +182,12 @@ export function view(state) {
     query: fromDafny(state.dtor_query),
     cursor: getCursor(state),
     timed: clock.PageList(state).is_Some,
-    canUndo: state.dtor_past.length > 0,
-    canRedo: state.dtor_future.length > 0,
   }
 }
+
+/** Whether the page itself has something to undo or redo. */
+export const canUndo = state => state.dtor_past.length > 0
+export const canRedo = state => state.dtor_future.length > 0
 
 export function getCursor(state) {
   const c = state.dtor_cursor, at = state.dtor_at
