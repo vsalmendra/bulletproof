@@ -43,7 +43,8 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 #crumbs { flex: 1; min-width: 0; display: flex; align-items: center; white-space: nowrap; overflow: hidden; color: var(--soft); }
 #crumbs button { padding: 3px 7px; border-radius: 5px; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 28px; max-width: 220px; }
 #crumbs button:hover { background: var(--wash); color: var(--ink); }
-#crumbs .home { flex: none; }
+#crumbs .home { flex: none; display: flex; align-items: center; gap: 7px; }
+#crumbs .home::before { content: ""; width: 22px; height: 22px; background: url(icon.svg) center / contain no-repeat; }
 #crumbs .sep { color: var(--faint); flex: none; }
 #search { width: 190px; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: var(--wash); }
 #search::placeholder { color: var(--soft); }
@@ -58,7 +59,7 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 .notice button:hover { background: rgb(128 128 128 / .18); }
 
 /* Page */
-#page { max-width: 780px; margin: 0 auto; padding: 32px 28px 40vh 44px; min-height: calc(100vh - 48px); }
+#page { position: relative; max-width: 780px; margin: 0 auto; padding: 32px 28px 40vh 44px; min-height: calc(100vh - 48px); }
 #title { margin: 0 0 14px 2px; }
 #title .text { font-size: 25px; line-height: 33px; font-weight: 650; }
 #title .note { margin-top: 4px; }
@@ -93,6 +94,7 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 #drop { position: absolute; height: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 2; }
 #add { display: grid; place-items: center; width: 24px; height: 28px; margin-top: 2px; color: var(--faint); font-size: 20px; border-radius: 5px; }
 #add:hover { color: var(--ink); background: var(--wash); }
+#page footer { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; font-size: 13px; line-height: 20px; color: var(--soft); }
 
 /* Menus and dialogs */
 #menu { position: fixed; z-index: 10; min-width: 230px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 5px; background: var(--paper); border-radius: 10px; box-shadow: var(--shadow); font-size: 14px; }
@@ -130,12 +132,13 @@ dialog dd { margin: 0; text-align: right; }
 @media (max-width: 640px) {
   :root { --indent: 20px; }
   #bar { padding: 0 8px; gap: 2px; }
+  #crumbs .home { gap: 0; font-size: 0; }
   #search { width: 104px; }
   #search:focus { width: 150px; }
   #page { padding: 18px 14px 50vh 12px; }
 }
 @media (hover: hover) and (max-width: 640px) { #page { padding-left: 42px; } }
-@media print { #bar, #notices, #add, .fold, .dots, #touchbar { display: none !important; } }
+@media print { #bar, #notices, #add, #page footer, .fold, .dots, #touchbar { display: none !important; } }
 
 /* Time tracking */
 #days { height: 32px; padding: 0 7px; border-radius: 7px; color: var(--soft); }
