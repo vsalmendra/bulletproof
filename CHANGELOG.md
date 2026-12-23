@@ -2,6 +2,14 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.3.0 (2026-12-23)
+
+- "Clear all data" in the menu removes everything from your browser. You choose if your outlines stay in Google Drive or go to its trash too.
+- It offers to download everything first. Several outlines come in one zip file, with a backup of each that you can restore.
+- "Download all outlines" in the menu does the same at any time.
+- Nothing changes for your outlines unless you use this.
+- The privacy policy says how to delete your data this way.
+
 ## 0.2.0 (2026-12-23)
 
 - You can have several outlines. Click the name next to the version number to switch, or to make, rename or delete one. Each has its own folder in Google Drive, its own calendar, time tracking and undo.

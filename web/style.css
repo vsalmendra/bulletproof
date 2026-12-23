@@ -138,6 +138,10 @@ dialog .field input, dialog .field select { padding: 7px 10px; border: 1px solid
 .releases small { color: var(--soft); font-weight: 400; font-size: 13px; }
 .releases ul { margin: 0; padding-left: 20px; }
 .releases li { margin-bottom: 5px; }
+dialog .option { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12px; }
+dialog .option strong { display: block; }
+dialog .option span span { color: var(--soft); font-size: 14px; }
+dialog .warning { padding: 9px 12px; border-radius: 7px; background: var(--warn); }
 dialog dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 20px; margin: 0; font-size: 14px; }
 dialog dt { color: var(--soft); }
 dialog dd { margin: 0; text-align: right; }

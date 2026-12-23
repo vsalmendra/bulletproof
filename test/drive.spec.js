@@ -1,5 +1,6 @@
 // Saving to Google Drive, with a Drive that only exists here.
 import { test, expect, wait } from './page.js'
+import { execFileSync } from 'node:child_process'
 import { makeDrive } from './drive.js'
 
 const row = (page, text) => page.locator('#outline .text').getByText(text, { exact: true })
@@ -566,4 +567,115 @@ test('an outline for which saving was stopped goes back to its folder', async ({
   await isOpen(page, 'My outline')
   expect(drive.folders.length).toBe(1)
   await shows(page, ['a'])
+})
+
+// ----- Clearing all data -----
+
+const clear = async page => {
+  await page.locator('#more').click()
+  await page.getByRole('menuitem', { name: 'Clear all data…' }).click()
+}
+const press = (page, name) => page.locator('dialog').getByRole('button', { name, exact: true }).click()
+/** What this browser has of the app. */
+const left = page => page.evaluate(async () => [
+  ...(await indexedDB.databases()).map(d => d.name), ...Object.keys(localStorage), ...Object.keys(sessionStorage),
+].filter(k => k.startsWith('bulletproof')))
+
+/** A device with outlines in two accounts. */
+async function withTwo(browser) {
+  const page = await device(browser)
+  await connect(page)
+  await write(page, 'home')
+  await page.evaluate(() => { window.chosen = 'other@example.com' })
+  await create(page, 'Work', '')
+  await write(page, 'job é')
+  await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job é'])
+  return page
+}
+
+test('everything is downloaded, and then cleared in this browser', async ({ browser }, info) => {
+  const page = await withTwo(browser)
+  const old = await left(page)
+  const other = wait(await page.context().newPage())
+  await other.goto('/')
+  await clear(page)
+  const wanted = page.waitForEvent('download')
+  await press(page, 'Download everything')
+  const file = await wanted
+  expect(file.suggestedFilename()).toMatch(/^bulletproof-[\d-]+\.zip$/)
+  const to = info.outputPath('all.zip')
+  await file.saveAs(to)
+  const python = (...args) => execFileSync('python3', args, { encoding: 'utf8' })
+  const read = python('-c', 'import sys, zipfile\nz = zipfile.ZipFile(sys.argv[1])\nassert z.testzip() is None\nfor n in z.namelist(): print(n, z.read(n).decode())', to)
+  expect(read).toMatch(/^My outline\.opml [^]*text="home"[^]*\nWork\.opml [^]*text="job é"/)
+  await expect(page.locator('dialog')).toContainText('were downloaded')
+  await press(page, 'Clear')
+  await press(page, 'Clear this browser')
+  for (const p of [page, other]) await expect(p.locator('#gate h1')).toHaveText('Welcome to Bulletproof')
+  await page.waitForTimeout(500)
+  const now = await left(page)
+  expect(now.filter(k => old.includes(k) && !/\.(outlines|open|steps\.name)$/.test(k))).toEqual([])
+  expect(JSON.stringify(now)).not.toContain('tokens')
+  expect(drive.folders.length).toBe(2)
+  // It comes back from Google Drive.
+  await connect(page)
+  await shows(page, ['home'])
+})
+
+test('clearing Google Drive too shows what goes, and other devices keep theirs', async ({ browser }) => {
+  const two = await device(browser)
+  const one = await withTwo(browser)
+  await connect(two)
+  await shows(two, ['home'])
+  await one.evaluate(() => { const t = JSON.parse(localStorage.getItem('bulletproof.tokens')); delete t['someone@example.com']; localStorage.setItem('bulletproof.tokens', JSON.stringify(t)); window.chosen = undefined })
+  await clear(one)
+  await one.getByText('In this browser and in Google Drive').click()
+  await press(one, 'Clear')
+  await expect(one.locator('dialog')).toContainText('access to the Google Drive of someone@example.com')
+  await press(one, 'Continue')
+  await expect(one.locator('dialog li')).toHaveText(['Bulletproof (someone@example.com)', 'Bulletproof – Work (other@example.com)'])
+  // If it fails, everything is still there.
+  drive.broken = (q, act, fail, route) => q.method() === 'PATCH' ? route.abort() : 'go on'
+  await press(one, 'Delete everything')
+  await expect(one.locator('.notice')).toContainText('this browser still has everything')
+  await shows(one, ['job é'])
+  drive.broken = null
+  await clear(one)
+  await one.getByText('In this browser and in Google Drive').click()
+  await press(one, 'Clear')
+  await press(one, 'Delete everything')
+  await expect(one.locator('#gate h1')).toHaveText('Welcome to Bulletproof')
+  expect(drive.folders).toEqual([])
+  await connect(one)
+  await write(one, 'new')
+  await expect.poll(() => written(drive, 'Bulletproof'), { timeout: 10000 }).toContain('new')
+
+  await saveNow(two)
+  await expect(two.locator('.notice')).toContainText('was deleted from Google Drive')
+  await shows(two, ['home'])
+  expect(written(drive, 'Bulletproof')).toEqual(['new'])
+  await two.getByRole('button', { name: 'Delete it here too' }).click()
+  await press(two, 'Delete')
+  await expect.poll(async () => (await two.locator('#gate').isVisible()) || (await texts(two))[0] === 'new', { timeout: 10000 }).toBe(true)
+})
+
+test('clearing warns about what is nowhere else', async ({ browser }) => {
+  const page = await device(browser)
+  await had(page, 'a')
+  await clear(page)
+  await expect(page.locator('dialog .warning')).toContainText('“My outline”')
+  await expect(page.getByText('In this browser and in Google Drive')).toHaveCount(0)
+  const file = page.waitForEvent('download')
+  await press(page, 'Download everything')
+  expect((await file).suggestedFilename()).toBe('My outline.opml')
+  await expect(page.locator('dialog .warning')).toHaveCount(0)
+  await press(page, 'Cancel')
+  await shows(page, ['a'])
+  await clear(page)
+  await press(page, 'Clear')
+  await expect(page.locator('dialog')).toContainText('nowhere else')
+  await press(page, 'Clear this browser')
+  await expect(page.locator('#gate h1')).toHaveText('Welcome to Bulletproof')
+  await page.reload()
+  await shows(page, [''])
 })

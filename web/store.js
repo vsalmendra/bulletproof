@@ -194,6 +194,7 @@ export const store = {
   },
 
   async flush() {
+    if (!outlines.current) return // it was deleted
     clearTimeout(timer)
     if (stored === edits) return
     const now = edits

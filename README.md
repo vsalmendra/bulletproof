@@ -95,6 +95,7 @@ Google Drive has to be connected before anything can be written. An outline that
 - **Accounts.** An outline is only written with an approval for its own account. If another account is picked in Google's window, nothing is sent.
 - **Another device.** Connecting an account there adds all of its outlines. If something was written on that device before, it stays an outline of its own.
 - **Deleting.** The folder goes to Drive's trash, and the browser's copy is deleted. Other devices keep their copy and ask what to do with it. Nothing brings a deleted folder back by itself.
+- **Clearing all data.** "Clear all data…" in the menu empties this browser and, if chosen, moves the folders of all outlines in the connected accounts to Drive's trash. It shows them first, and offers to download everything, as one backup or a zip file with a backup of each outline.
 - **Moving from an older version.** Nothing is copied: the outline in the browser and its folder stay where they are and become the first in the list. So devices can move at the same time, and pages of the older version keep working beside them.
 
 In a folder, each file is a change, or a checkpoint with everything so far.
