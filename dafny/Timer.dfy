@@ -17,6 +17,7 @@ module Timer {
   import opened Entries
   import App
   import Calendar
+  import Mirror
 
   // ----- More metadata keys -----
 
@@ -69,12 +70,22 @@ module Timer {
     if p.Some? then p else ActiveTask(s, list)
   }
 
-  // The identifier of the task that receives time now.
-  function Receiving(s: seq<Item>): Option<nat>
+  // The row of the task that receives time now, which can be a mirror, and the
+  // identifier of the item that the time is stored on. It is stored once, on
+  // the original.
+  function ReceivingAt(s: seq<Item>): (r: Option<(nat, nat)>)
+    ensures r.Some? ==> r.value.0 < |s|
   {
     match SessionList(s)
     case None => None
-    case Some(l) => match ActiveIn(s, l) case None => None case Some(i) => Some(s[i].id)
+    case Some(l) =>
+      var v := Mirror.Stand(s, l);
+      match ActiveIn(v, l) case None => None case Some(i) => Some((i, v[i].id))
+  }
+
+  function Receiving(s: seq<Item>): Option<nat>
+  {
+    match ReceivingAt(s) case None => None case Some((_, id)) => Some(id)
   }
 
   // ----- Changes that are not part of the undo history -----
@@ -410,7 +421,7 @@ module Timer {
     else if !Flag(x, OpenKey()) then Amount(x, TasksKey())
     else match RowWith(s, RefKey(), list, 0)
       case None => 0
-      case Some(l) => DoneLeaves(s, l + 1, End(s, l), ref)
+      case Some(l) => DoneLeaves(Mirror.Stand(s, l), l + 1, End(s, l), ref)
   }
 
   function SessionNote(x: Item, start: nat, end: nat, tasks: nat): string
@@ -527,6 +538,7 @@ module Timer {
     | ResetTimes(id: nat)
     | DropItem(id: nat)                        // an item that need not be on the page
     | OpenDay(day: nat)
+    | GiveRefs(x: nat, y: nat, now: nat)       // so that mirrors can refer to the items
     | Track(id: nat, wall: nat, now: nat)
     | Pause(wall: nat, now: nat)
     | Begin(id: nat, wall: nat, now: nat)
@@ -553,6 +565,60 @@ module Timer {
     decreases |s| - i
   {
     if i == |s| then [] else (if Flag(s[i], PinKey()) then [DropKey(s[i].id, PinKey())] else []) + Unpin(s, i + 1)
+  }
+
+  // Gives references to the items of a run that have none.
+  function Refs(s: seq<Item>, top: nat, i: nat, e: nat, seed: nat): seq<Change>
+    requires i <= e <= |s|
+    decreases e - i
+  {
+    if i == e then []
+    else if s[i].depth != top || Mirror.IsMirror(s[i]) || Value(s[i], RefKey()) != "" then Refs(s, top, i + 1, e, seed)
+    else
+      var ref := FreshRef(s, seed, |s|);
+      [PutKey(s[i].id, RefKey(), ref)]
+      + Refs(s, top, i + 1, e, (match Digits(ref) case Some(n) => n case None => seed) + 1)
+  }
+
+  // Commands about an item apply to the original in case of a mirror.
+  function Resolved(s: seq<Item>, c: Command): Command
+  {
+    match c
+    case ToggleTimed(id) => ToggleTimed(Mirror.OwnId(s, id))
+    case ToggleSingle(id) => ToggleSingle(Mirror.OwnId(s, id))
+    case TogglePin(id) => TogglePin(Mirror.OwnId(s, id))
+    case SetLength(id, n) => SetLength(Mirror.OwnId(s, id), n)
+    case ResetTimes(id) => ResetTimes(Mirror.OwnId(s, id))
+    case Begin(id, wall, now) => Begin(Mirror.OwnId(s, id), wall, now)
+    case _ => c
+  }
+
+  // Makes mirrors agree with their originals after a command. After an edit,
+  // what was changed last wins. Undo and time tracking change originals only.
+  function Tidy(t: State, c: Command, r: State): (q: State)
+    requires Good(t) && Good(r)
+    ensures Good(q)
+    ensures c.Tock? || Looks(c) || Mirror.Synced(Items(q))
+  {
+    if c.Tock? || Looks(c) then r
+    else if (c.Edit? && !c.c.Undo? && !c.c.Redo? && !c.c.Replace?) || c.DropItem? then
+      var d := r.app.doc;
+      var a := r.app.(doc := Mirror.Mend(t.app.doc, d));
+      if c.Edit? && (c.c.SetText? || c.c.SetNote?) then r.(app := a)
+      else
+        // Items that were put under a mirror are under its original now.
+        var over := match a.cursor
+          case Caret(id, _, _) => Mirror.MirrorOver(d.items, id)
+          case Range(_, id) => Mirror.MirrorOver(d.items, id)
+          case Nowhere => None;
+        r.(app := App.Settle(if over.Some? then a.(at := a.at + [over.value]) else a))
+    else r.(app := App.Settle(r.app.(doc := Mirror.Sync(r.app.doc))))
+  }
+
+  // Commands that only look around.
+  predicate Looks(c: Command)
+  {
+    c.Edit? && (c.c.SetCursor? || c.c.Extend? || c.c.Search? || c.c.ZoomTo? || c.c.ZoomOut? || c.c.ToggleHideDone?)
   }
 
   function Apply(t: State, c: Command): (r: State)
@@ -586,6 +652,13 @@ module Timer {
       var i := IndexOf(s, id);
       if i == |s| || End(s, i) - i == |s| then t
       else t.(app := App.Settle(App.Commit(t.app, Edits.Delete(t.app.doc, i, End(s, i)), t.app.cursor, App.NoGroup)))
+    case GiveRefs(x, y, now) =>
+      (match App.RunOf(t.app, x, y)
+       case None =>
+         // The item need not be on the page.
+         var i := IndexOf(s, x);
+         if i == |s| then t else Record(t, Refs(s, s[i].depth, i, i + 1, now))
+       case Some((b, e)) => Record(t, Refs(s, s[b].depth, b, e, now)))
     case OpenDay(day) => t.(app := Calendar.OpenDay(t.app, day))
     case Track(id, wall, now) => StartTracking(t, id, wall, now)
     case Pause(wall, now) => StopTracking(t, wall, now)
@@ -600,6 +673,15 @@ module Timer {
   // Runs one command. The outline stays valid, and time that was counted
   // before the command goes to the task that was receiving it then.
   function Step(t: State, c: Command): (r: State)
+    requires Good(t)
+    ensures Good(r)
+    ensures c.Tock? || Looks(c) || Mirror.Synced(Items(r))
+  {
+    var c := Resolved(Items(t), c);
+    Tidy(t, c, Run(t, c))
+  }
+
+  function Run(t: State, c: Command): (r: State)
     requires Good(t)
     ensures Good(r)
   {
@@ -682,7 +764,7 @@ module Timer {
     requires Good(t)
     ensures r.Some? ==> r.value < |Items(t)|
   {
-    match App.RootRow(t.app) case None => None case Some(i) => ListOf(Items(t), i)
+    match App.PageRoot(t.app) case None => None case Some(i) => ListOf(Items(t), i)
   }
 
   datatype TaskRow = TaskRow(
@@ -704,23 +786,24 @@ module Timer {
     if ref == "" || |names| == 0 then "" else if names[0].0 == ref then names[0].1 else NameIn(names[1..], ref)
   }
 
-  // `gets` is the row that receives time. What was counted since the last
-  // write is part of its total, and of the items it is nested under.
-  function TaskRowAt(t: State, list: nat, active: Option<nat>, gets: Option<nat>, names: seq<(string, string)>, i: nat): TaskRow
-    requires Good(t) && i < |Items(t)|
+  // `s` is the outline as the list sees it. `gets` is the row that receives
+  // time. What was counted since the last write is part of its total, and of
+  // the items it is nested under.
+  function TaskRowAt(t: State, s: seq<Item>, list: nat, active: Option<nat>, gets: Option<nat>, names: seq<(string, string)>, i: nat): TaskRow
+    requires Good(t) && i < |Items(t)| == |s| && WF(s)
   {
-    var s := Items(t);
     var step := IsStep(s, list + 1, i);
     var extra := match gets case None => 0 case Some(k) => if i <= k < End(s, i) then t.pending else 0;
-    TaskRow(s[i].id, active == Some(i), Flag(s[i], PinKey()), step, Flag(s[i], SingleKey()), Open(s[i]),
+    TaskRow(Items(t)[i].id, active == Some(i), Flag(s[i], PinKey()), step, Flag(s[i], SingleKey()), Open(s[i]),
             Total(s, MsKey(), i) + extra, Total(s, BreaksKey(), i),
             if step then 0 else Estimate(s, i),
             if step then "" else NameIn(names, Mention(s, list + 1, i)))
   }
 
-  function ReceivingRow(s: seq<Item>): Option<nat>
+  function ReceivingRow(s: seq<Item>): (r: Option<nat>)
+    ensures r.Some? ==> r.value < |s|
   {
-    match Receiving(s) case None => None case Some(id) => Some(IndexOf(s, id))
+    match ReceivingAt(s) case None => None case Some((i, _)) => Some(i)
   }
 
   // The rows of the timed list on the page.
@@ -730,11 +813,12 @@ module Timer {
     match PageList(t)
     case None => []
     case Some(l) =>
-      var on := App.OnScreenNow(t.app);
-      var active := ActiveIn(Items(t), l);
+      var on := App.OnScreenAt(t.app, []);
+      var s := Mirror.Stand(Items(t), l);
+      var active := ActiveIn(s, l);
       var gets := ReceivingRow(Items(t));
       var names := SessionNames(Items(t), 0);
-      seq(|on|, k requires 0 <= k < |on| => TaskRowAt(t, l, active, gets, names, on[k]))
+      seq(|on|, k requires 0 <= k < |on| => TaskRowAt(t, s, l, active, gets, names, on[k]))
   }
 
   // The active row and those it is nested under, which change every second.
@@ -744,10 +828,9 @@ module Timer {
     var s := Items(t);
     match (PageList(t), ReceivingRow(s))
     case (Some(l), Some(k)) =>
-      if k == |s| then []
-      else
-        var up := Ancestors(s, k) + [k];
-        seq(|up|, i requires 0 <= i < |up| => TaskRowAt(t, l, Some(k), Some(k), [], up[i]))
+      var v := Mirror.Stand(s, l);
+      var up := Ancestors(s, k) + [k];
+      seq(|up|, i requires 0 <= i < |up| => TaskRowAt(t, v, l, Some(k), Some(k), [], up[i]))
     case _ => []
   }
 
@@ -782,7 +865,7 @@ module Timer {
     requires Good(t)
   {
     var s := Items(t);
-    var page := App.RootRow(t.app);
+    var page := App.PageRoot(t.app);
     var project := match page
       case None => None
       case Some(i) => var p := ProjectOf(s, i); if Special(s, p) then None else Some(p);
@@ -790,7 +873,10 @@ module Timer {
     var entry := EntryRow(s);
     var session := SessionRow(s);
     var from := if session.Some? then SessionList(s) else list;
-    var task := match from case None => None case Some(l) => ActiveIn(s, l);
+    var v := match list case None => s case Some(l) => Mirror.Stand(s, l);
+    var task := match from
+      case None => None
+      case Some(l) => var w := Mirror.Stand(s, l); match ActiveIn(w, l) case None => None case Some(k) => Some(w[k]);
     Panel(
       match project case None => None case Some(p) => Some(s[p]),
       match list case None => None case Some(l) => Some(s[l]),
@@ -800,12 +886,12 @@ module Timer {
         case _ => false,
       match session case None => None case Some(i) => Some(InfoOf(t, i)),
       match SessionList(s) case None => None case Some(l) => Some(s[l]),
-      match task case None => None case Some(k) => Some(s[k]),
-      match task case None => 0 case Some(k) => Amount(s[k], MsKey()) + (if Receiving(s) == Some(s[k].id) then t.pending else 0),
+      task,
+      match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then t.pending else 0),
       match list case None => false case Some(l) => CanStart(s, l),
       match list case None => DefaultLength() case Some(l) => LengthOf(s[l]),
-      match list case None => 0 case Some(l) => OpenLeaves(s, l + 1, End(s, l)),
-      match list case None => false case Some(l) => ActiveIn(s, l).None? && AnyNamed(s, l + 1, End(s, l)))
+      match list case None => 0 case Some(l) => OpenLeaves(v, l + 1, End(s, l)),
+      match list case None => false case Some(l) => ActiveIn(v, l).None? && AnyNamed(v, l + 1, End(s, l)))
   }
 
   function InfosFrom(t: State, i: nat, e: nat): seq<SessionInfo>
@@ -842,7 +928,7 @@ module Timer {
     requires App.Good(a)
     ensures Good(r)
   {
-    State(a, now, 0)
+    State(a.(doc := Mirror.Sync(a.doc)), now, 0)
   }
 
   // Goes on with a version of the outline that was changed elsewhere. Time that

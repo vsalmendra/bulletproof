@@ -21,6 +21,8 @@ module Tasks {
   function SessionKey(): string { "own-session" }  // the reference of the session it was completed in
   function RefKey(): string { "own-ref" }          // a permanent name for an item, for others to refer to
 
+  function MirrorKey(): string { "mirror" }     // on a mirror: the reference of the item it shows
+
   function Value(x: Item, k: string): string { match Get(x.meta, k) case Some(v) => v case None => "" }
   predicate Flag(x: Item, k: string) { Value(x, k) == "yes" }
   function Amount(x: Item, k: string): nat { match Digits(Value(x, k)) case Some(n) => n case None => 0 }

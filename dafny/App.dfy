@@ -1,6 +1,7 @@
 include "Edits.dfy"
 include "View.dfy"
 include "Paste.dfy"
+include "Mirror.dfy"
 
 // The whole application as a state and the commands that change it. The browser
 // code sends commands here and draws the state that comes back. It has no
@@ -14,6 +15,7 @@ module App {
   import Paste
   import Format
   import Opml
+  import Mirror
 
   // ----- State -----
 
@@ -24,14 +26,17 @@ module App {
     | Caret(id: nat, field: Field, pos: nat)
     | Range(anchor: nat, head: nat) // whole items, from one to the other
 
-  datatype Snapshot = Snapshot(doc: Doc, cursor: Cursor, zoom: Option<nat>)
+  datatype Snapshot = Snapshot(doc: Doc, cursor: Cursor, zoom: Option<nat>, at: seq<nat>)
 
   // Which run of typing the last change belongs to, so that undo takes back a
   // run and not a single letter.
   datatype Group = NoGroup | Typing(id: nat, field: Field)
 
+  // The same item can be on the page more than once, because an unfolded mirror
+  // has the rows of its original under it. `at` says where the cursor is: the
+  // mirrors that it is under, outermost first.
   datatype State = State(
-    doc: Doc, cursor: Cursor, zoom: Option<nat>, hideDone: bool, query: string,
+    doc: Doc, cursor: Cursor, zoom: Option<nat>, at: seq<nat>, hideDone: bool, query: string,
     past: seq<Snapshot>, future: seq<Snapshot>, group: Group)
 
   ghost predicate Good(a: State)
@@ -49,7 +54,7 @@ module App {
   // where the outermost ones have depth `floor`.
   datatype Region = Region(lo: nat, hi: nat, floor: nat)
 
-  function RootRow(a: State): (r: Option<nat>)
+  function PageRoot(a: State): (r: Option<nat>)
     ensures r.Some? ==> r.value < |a.doc.items|
   {
     match a.zoom
@@ -57,25 +62,56 @@ module App {
     case Some(id) => var i := IndexOf(a.doc.items, id); if i < |a.doc.items| then Some(i) else None
   }
 
+  // The item whose children are the rows at a place: the zoomed one, or the
+  // original of the innermost mirror.
+  function RootAt(a: State, at: seq<nat>): (r: Option<nat>)
+    ensures r.Some? ==> r.value < |a.doc.items|
+  {
+    if |at| == 0 then PageRoot(a)
+    else
+      var m := IndexOf(a.doc.items, at[|at| - 1]);
+      if m == |a.doc.items| then None else Mirror.TargetOf(a.doc.items, m)
+  }
+
+  // The same for the place where the cursor is. Commands apply there.
+  function RootRow(a: State): (r: Option<nat>)
+    ensures r.Some? ==> r.value < |a.doc.items|
+  {
+    RootAt(a, a.at)
+  }
+
+  function RegionAt(a: State, at: seq<nat>): (r: Region)
+    ensures r.lo <= r.hi <= |a.doc.items|
+    ensures Valid(a.doc) ==> Fits(a.doc.items, r.hi, r.floor) && Fits(a.doc.items, r.lo, r.floor)
+  {
+    match RootAt(a, at)
+    case None => Region(0, |a.doc.items|, 0)
+    case Some(i) => Region(i + 1, End(a.doc.items, i), a.doc.items[i].depth + 1)
+  }
+
   function RegionOf(a: State): (r: Region)
     ensures r.lo <= r.hi <= |a.doc.items|
     ensures Valid(a.doc) ==> Fits(a.doc.items, r.hi, r.floor) && Fits(a.doc.items, r.lo, r.floor)
   {
-    match RootRow(a)
-    case None => Region(0, |a.doc.items|, 0)
-    case Some(i) => Region(i + 1, End(a.doc.items, i), a.doc.items[i].depth + 1)
+    RegionAt(a, a.at)
   }
 
   function OnScreenNow(a: State): (r: seq<nat>)
     ensures forall k :: 0 <= k < |r| ==> r[k] < |a.doc.items|
   {
-    var g := RegionOf(a);
+    OnScreenAt(a, a.at)
+  }
+
+  function OnScreenAt(a: State, at: seq<nat>): (r: seq<nat>)
+    ensures forall k :: 0 <= k < |r| ==> r[k] < |a.doc.items|
+  {
+    var g := RegionAt(a, at);
     var words := Words(a.query);
     OnScreenRowsSpec(a.doc.items, g.lo, g.hi, a.hideDone, words);
     var r := OnScreenRows(a.doc.items, g.lo, g.hi, a.hideDone, words);
     assert forall k :: 0 <= k < |r| ==> r[k] in r;
     // An item that is being edited stays while it does not match a search.
-    if |words| == 0 || !a.cursor.Caret? then r
+    if |words| == 0 || !a.cursor.Caret? || at != a.at then r
     else
       var i := IndexOf(a.doc.items, a.cursor.id);
       if g.lo <= i < g.hi then WithRow(r, i) else r
@@ -101,28 +137,112 @@ module App {
     if p == |r| || r[p] >= i then p else Place(r, i, p + 1)
   }
 
-  datatype Row = Row(item: Item, level: nat, parent: bool)
+  // How many mirrors can be unfolded inside each other.
+  function MaxInside(): nat { 3 }
+
+  // Whether a place is under a mirror of row j.
+  predicate Inside(a: State, at: seq<nat>, j: nat)
+    decreases |at|
+  {
+    |at| > 0 && (RootAt(a, at) == Some(j) || Inside(a, at[..|at| - 1], j))
+  }
+
+  // The original of a mirror that can show what is nested under it. A mirror
+  // inside its own original cannot, because that would never end.
+  function Unfolds(a: State, at: seq<nat>, m: nat): (r: Option<nat>)
+    requires m < |a.doc.items|
+    ensures r.Some? ==> r.value < |a.doc.items|
+  {
+    var s := a.doc.items;
+    if |at| >= MaxInside() || !Mirror.IsMirror(s[m]) || |Words(a.query)| > 0 then None
+    else match Mirror.TargetOf(s, m)
+      case None => None
+      case Some(j) =>
+        if j <= m < End(s, j) || Inside(a, at, j) then None else Some(j)
+  }
+
+  // Whether the rows of a place are on the page: each mirror on the way is on
+  // screen and unfolded.
+  predicate Shown(a: State, at: seq<nat>)
+    decreases |at|
+  {
+    |at| == 0 ||
+    var up := at[..|at| - 1];
+    var m := IndexOf(a.doc.items, at[|at| - 1]);
+    Shown(a, up) && m < |a.doc.items| && !a.doc.items[m].collapsed && m in OnScreenAt(a, up) && Unfolds(a, up, m).Some?
+  }
+
+  // A row of the page, with the mirrors that it is under.
+  datatype Row = Row(item: Item, level: nat, parent: bool, at: seq<nat>, mirror: bool)
 
   function Rows(a: State): seq<Row>
   {
-    var g := RegionOf(a);
-    var on := OnScreenNow(a);
-    seq(|on|, k requires 0 <= k < |on| =>
-      var x := a.doc.items[on[k]];
-      Row(x, if x.depth >= g.floor then x.depth - g.floor else 0, HasChildren(a.doc.items, on[k])))
+    var g := RegionAt(a, []);
+    var on := OnScreenAt(a, []);
+    UnfoldAll(a, seq(|on|, k requires 0 <= k < |on| => RowOf(a, [], 0, g.floor, on[k])), 0)
+  }
+
+  function RowOf(a: State, at: seq<nat>, level: nat, floor: nat, i: nat): Row
+    requires i < |a.doc.items|
+  {
+    var s := a.doc.items;
+    Row(s[i], level + if s[i].depth >= floor then s[i].depth - floor else 0,
+        if Mirror.IsMirror(s[i]) then (match Unfolds(a, at, i) case Some(j) => HasChildren(s, j) case None => false) else HasChildren(s, i),
+        at, Mirror.IsMirror(s[i]))
+  }
+
+  // Adds the rows of a place, from the one at position k of `on`, without what
+  // mirrors among them show.
+  function RowsAt(a: State, at: seq<nat>, level: nat, floor: nat, on: seq<nat>, k: nat, acc: Stack<Row>): Stack<Row>
+    requires k <= |on| && forall i :: 0 <= i < |on| ==> on[i] < |a.doc.items|
+    decreases |on| - k
+  {
+    if k == |on| then acc else RowsAt(a, at, level, floor, on, k + 1, Push(acc, RowOf(a, at, level, floor, on[k])))
+  }
+
+  function RowsUnder(a: State, at: seq<nat>, level: nat, acc: Stack<Row>): Stack<Row>
+  {
+    RowsAt(a, at, level, RegionAt(a, at).floor, OnScreenAt(a, at), 0, acc)
+  }
+
+  // Unfolds the mirrors that are inside n other mirrors.
+  function Unfold(a: State, list: seq<Row>, n: nat, k: nat, acc: Stack<Row>): Stack<Row>
+    requires k <= |list|
+    decreases |list| - k
+  {
+    if k == |list| then acc
+    else
+      var x := list[k];
+      var next := Push(acc, x);
+      Unfold(a, list, n, k + 1,
+             if x.mirror && x.parent && !x.item.collapsed && |x.at| == n then RowsUnder(a, x.at + [x.item.id], x.level + 1, next) else next)
+  }
+
+  // Outer mirrors come first, and then the ones that they brought along.
+  function UnfoldAll(a: State, list: seq<Row>, n: nat): seq<Row>
+    decreases if n < MaxInside() then MaxInside() - n else 0
+  {
+    if n >= MaxInside() || !Waiting(list, n, 0) then list else UnfoldAll(a, Unfold(a, list, n, 0, Empty).Seq(), n + 1)
+  }
+
+  predicate Waiting(list: seq<Row>, n: nat, k: nat)
+    requires k <= |list|
+    decreases |list| - k
+  {
+    if k == |list| then false else if list[k].mirror && |list[k].at| == n then true else Waiting(list, n, k + 1)
   }
 
   // The item that is zoomed into.
   function Title(a: State): Option<Item>
   {
-    match RootRow(a) case None => None case Some(i) => Some(a.doc.items[i])
+    match PageRoot(a) case None => None case Some(i) => Some(a.doc.items[i])
   }
 
   // The items above the one that is zoomed into, outermost first.
   function Crumbs(a: State): seq<Item>
     requires Good(a)
   {
-    match RootRow(a)
+    match PageRoot(a)
     case None => []
     case Some(i) =>
       var up := Ancestors(a.doc.items, i);
@@ -185,7 +305,30 @@ module App {
   function Settle(a: State): (r: State)
     ensures r.doc == a.doc && r.past == a.past && r.future == a.future
   {
-    var a := if a.zoom.Some? && RootRow(a).None? then a.(zoom := None) else a;
+    var a := if a.zoom.Some? && PageRoot(a).None? then a.(zoom := None) else a;
+    var a := if |a.at| == 0 || (!a.cursor.Nowhere? && Shown(a, a.at)) then a
+             else a.(at := [], cursor := if a.cursor.Nowhere? then Nowhere else Caret(a.at[0], TextField, 0));
+    ToMirror(SettleHere(a))
+  }
+
+  // The row of an original, seen from under a mirror, is the mirror itself.
+  function ToMirror(a: State): (r: State)
+    ensures r.doc == a.doc && r.past == a.past && r.future == a.future
+  {
+    var s := a.doc.items;
+    if |a.at| == 0 || !a.cursor.Caret? || RootRow(a) != Some(IndexOf(s, a.cursor.id)) then a
+    else
+      var id := a.at[|a.at| - 1];
+      var m := IndexOf(s, id);
+      if m == |s| then a
+      else a.(at := a.at[..|a.at| - 1],
+              cursor := Caret(id, a.cursor.field, Clamp(a.cursor.pos, if a.cursor.field.TextField? then |s[m].text| else |s[m].note|)))
+  }
+
+  function SettleHere(a: State): (r: State)
+    ensures r.doc == a.doc && r.past == a.past && r.future == a.future
+    ensures r.zoom == a.zoom && r.at == a.at && r.query == a.query && r.hideDone == a.hideDone
+  {
     var s := a.doc.items;
     if a.cursor.Nowhere? then a
     else
@@ -207,8 +350,28 @@ module App {
     requires Good(a)
     ensures CursorShown(Settle(a))
   {
-    var a1 := if a.zoom.Some? && RootRow(a).None? then a.(zoom := None) else a;
-    var r := Settle(a);
+    var a1 := if a.zoom.Some? && PageRoot(a).None? then a.(zoom := None) else a;
+    var a2 := if |a1.at| == 0 || (!a1.cursor.Nowhere? && Shown(a1, a1.at)) then a1
+              else a1.(at := [], cursor := if a1.cursor.Nowhere? then Nowhere else Caret(a1.at[0], TextField, 0));
+    SettleHereShows(a2);
+    var r := SettleHere(a2);
+    if |r.at| > 0 && r.cursor.Caret? && RootRow(r) == Some(IndexOf(a.doc.items, r.cursor.id)) {
+      var up := r.at[..|r.at| - 1];
+      var m := IndexOf(a.doc.items, r.at[|r.at| - 1]);
+      assert Shown(a2, a2.at);
+      assert |Words(a2.query)| == 0;
+      assert m in OnScreenAt(a2, up);
+      assert RegionAt(Settle(a), up) == RegionAt(a2, up);
+      assert OnScreenAt(Settle(a), up) == OnScreenAt(a2, up);
+    }
+  }
+
+  lemma SettleHereShows(a1: State)
+    requires Good(a1)
+    ensures CursorShown(SettleHere(a1))
+  {
+    var a := a1;
+    var r := SettleHere(a);
     var s := a.doc.items;
     var g := RegionOf(a1);
     assert RegionOf(r) == g && RootRow(r) == RootRow(a1);
@@ -230,7 +393,7 @@ module App {
 
   // ----- Undo -----
 
-  function Now(a: State): Snapshot { Snapshot(a.doc, a.cursor, a.zoom) }
+  function Now(a: State): Snapshot { Snapshot(a.doc, a.cursor, a.zoom, a.at) }
 
   function Remember(past: seq<Snapshot>, x: Snapshot): (r: seq<Snapshot>)
     ensures |r| > 0 && r[|r| - 1] == x
@@ -259,7 +422,7 @@ module App {
     if |a.past| == 0 then a
     else
       var x := a.past[|a.past| - 1];
-      Settle(a.(doc := x.doc, cursor := x.cursor, zoom := x.zoom, group := NoGroup,
+      Settle(a.(doc := x.doc, cursor := x.cursor, zoom := x.zoom, at := x.at, group := NoGroup,
                 past := a.past[..|a.past| - 1], future := a.future + [Now(a)]))
   }
 
@@ -270,7 +433,7 @@ module App {
     if |a.future| == 0 then a
     else
       var x := a.future[|a.future| - 1];
-      Settle(a.(doc := x.doc, cursor := x.cursor, zoom := x.zoom, group := NoGroup,
+      Settle(a.(doc := x.doc, cursor := x.cursor, zoom := x.zoom, at := x.at, group := NoGroup,
                 future := a.future[..|a.future| - 1], past := a.past + [Now(a)]))
   }
 
@@ -311,7 +474,11 @@ module App {
     | ZoomOut
     | Search(query: string)
     | ToggleHideDone
-    | SetCursor(cursor: Cursor)
+    | SetCursor(cursor: Cursor, at: seq<nat>)
+    // Puts a mirror of an item that has a reference at item `id`, which it
+    // replaces if that is empty, or next to a target.
+    | PutMirror(of: nat, id: nat)
+    | MirrorTo(x: nat, y: nat, target: nat, place: Edits.Place)
     | Extend(down: bool)
     | Undo
     | Redo
@@ -373,11 +540,23 @@ module App {
     else if from >= |x.text| then
       if HasChildren(s, i) && (!x.collapsed || a.query != "") then
         Commit(a, AddRows(d, i + 1, [Blank(x.depth + 1)]), new_, NoGroup)
+      else if !x.collapsed && Unfolds(a, a.at, i).Some? && HasChildren(s, Unfolds(a, a.at, i).value) then
+        // Under an unfolded mirror, that is the first child of the original.
+        var j := Unfolds(a, a.at, i).value;
+        Commit(a, AddRows(d, j + 1, [Blank(s[j].depth + 1)]), new_, NoGroup).(at := a.at + [x.id])
       else
         Commit(a, AddRows(d, End(s, i), [Blank(x.depth)]), new_, NoGroup)
     else
       var to' := if to < from then from else Clamp(to, |x.text|);
       Commit(a, Split(d, i, from, to'), Caret(x.id, TextField, 0), NoGroup)
+  }
+
+  // Whether row i can be joined with the one above it. An item that is in
+  // several places would change or disappear in all of them.
+  predicate CanJoin(s: seq<Item>, i: nat)
+    requires 0 < i < |s|
+  {
+    !Mirror.IsMirror(s[i]) && !Mirror.IsMirror(s[i - 1]) && !Mirror.Mirrored(s, i)
   }
 
   function OnBackspace(a: State, i: nat): (r: State)
@@ -392,7 +571,7 @@ module App {
     else
       match LastBelow(on, i)
       case Some(p) =>
-        if p + 1 == i then Commit(a, Join(a.doc, i), EndOf(s, p), NoGroup) else a
+        if p + 1 == i && CanJoin(s, i) then Commit(a, Join(a.doc, i), EndOf(s, p), NoGroup) else a
       case None => a
   }
 
@@ -407,7 +586,7 @@ module App {
       match FirstFrom(on, i + 1)
       case Some(n) =>
         if IsEmpty(s, i) then Commit(a, Edits.Delete(a.doc, i, i + 1), Caret(s[n].id, TextField, 0), NoGroup)
-        else if n == i + 1 then Commit(a, Join(a.doc, n), EndOf(s, i), NoGroup)
+        else if n == i + 1 && CanJoin(s, n) then Commit(a, Join(a.doc, n), EndOf(s, i), NoGroup)
         else a
       case None => a
   }
@@ -460,6 +639,7 @@ module App {
     requires Good(a)
     ensures Good(r)
   {
+    var a := a.(at := []);
     var g := RegionOf(a);
     var s := a.doc.items;
     if g.hi > g.lo && s[g.hi - 1].depth == g.floor && IsEmpty(s, g.hi - 1) && !(a.hideDone && s[g.hi - 1].done) then
@@ -488,7 +668,7 @@ module App {
     if !IsValidRestore(items) then a
     else
       var d := Doc(Renumber(items, a.doc.next), a.doc.next + |items|);
-      Commit(a.(zoom := None), d, Nowhere, NoGroup)
+      Commit(a.(zoom := None, at := []), d, Nowhere, NoGroup)
   }
 
   // A run-time check, so that this command is safe for any list of items.
@@ -508,12 +688,12 @@ module App {
   function OnZoomOut(a: State): State
     requires Good(a)
   {
-    match RootRow(a)
+    match PageRoot(a)
     case None => a
     case Some(i) =>
       var up := Ancestors(a.doc.items, i);
       a.(zoom := if |up| == 0 then None else Some(a.doc.items[up[|up| - 1]].id),
-         query := "", cursor := Caret(a.doc.items[i].id, TextField, 0))
+         at := [], query := "", cursor := Caret(a.doc.items[i].id, TextField, 0))
   }
 
   // A text after typing. `kinds` are the styles that were turned on or off just
@@ -566,6 +746,49 @@ module App {
              Caret(id, field, Clamp(pos, |text|)), Typing(id, field))
   }
 
+  function OnPutMirror(a: State, i: nat, x: Item): (r: State)
+    requires Good(a) && i < |a.doc.items| && CleanItem(x)
+    ensures Good(r)
+  {
+    var d := a.doc;
+    var s := d.items;
+    if RootRow(a) == Some(i) then
+      Commit(a, AddRows(d, i + 1, [Mirror.NewMirror(x, s[i].depth + 1)]), Caret(d.next, TextField, |x.text|), NoGroup)
+    else if IsEmpty(s, i) && !Mirror.Mirrored(s, i) then
+      Commit(a, SetItem(d, i, Mirror.NewMirror(x, s[i].depth).(id := s[i].id)), Caret(s[i].id, TextField, |x.text|), NoGroup)
+    else
+      Commit(a, AddRows(d, End(s, i), [Mirror.NewMirror(x, s[i].depth)]), Caret(d.next, TextField, |x.text|), NoGroup)
+  }
+
+  // Mirrors of the items of a run, without what is nested under them.
+  function MirrorsOf(s: seq<Item>, b: nat, e: nat, depth: nat): (r: seq<Item>)
+    requires b < e <= |s| && Clean(s)
+    ensures |r| > 0 && Clean(r) && Loose(r, depth) && forall k :: 0 <= k < |r| ==> r[k].depth == depth
+  {
+    [Mirror.NewMirror(s[b], depth)] + MoreMirrors(s, s[b].depth, b + 1, e, depth)
+  }
+
+  function MoreMirrors(s: seq<Item>, top: nat, i: nat, e: nat, depth: nat): (r: seq<Item>)
+    requires i <= e <= |s| && Clean(s)
+    ensures Clean(r) && forall k :: 0 <= k < |r| ==> r[k].depth == depth
+    decreases e - i
+  {
+    if i == e then []
+    else (if s[i].depth == top then [Mirror.NewMirror(s[i], depth)] else []) + MoreMirrors(s, top, i + 1, e, depth)
+  }
+
+  // Puts mirrors of a run next to row t.
+  function AddMirrors(d: Doc, b: nat, e: nat, t: nat, place: Edits.Place): (r: Doc)
+    requires Valid(d) && b < e <= |d.items| && t < |d.items|
+    ensures Valid(r)
+  {
+    var s := d.items;
+    match place
+    case Before => AddRows(d, t, MirrorsOf(s, b, e, s[t].depth))
+    case Following => AddRows(d, End(s, t), MirrorsOf(s, b, e, s[t].depth))
+    case Inside => AddRows(Edits.SetCollapsed(d, t, false), t + 1, MirrorsOf(s, b, e, s[t].depth + 1))
+  }
+
   function OnRun(a: State, c: Command, x: nat, y: nat): (r: State)
     requires Good(a)
     ensures Good(r)
@@ -582,6 +805,9 @@ module App {
       case MoveTo(_, _, target, place) =>
         var t := IndexOf(d.items, target);
         if t < |d.items| then Commit(a, MoveNextTo(d, b, e, t, place), a.cursor, NoGroup) else a
+      case MirrorTo(_, _, target, place) =>
+        var t := IndexOf(d.items, target);
+        if t < |d.items| then Commit(a, AddMirrors(d, b, e, t, place), a.cursor, NoGroup) else a
       case Delete(_, _) =>
         var left := Edits.Delete(d, b, e);
         // An outline always has a line to type on.
@@ -601,7 +827,9 @@ module App {
     case None =>
       match FirstFrom(on, e)
       case Some(k) => Caret(a.doc.items[k].id, TextField, 0)
-      case None => Nowhere
+      case None =>
+        // Nothing is left under a mirror, so the cursor goes to the mirror.
+        match RootRow(a) case Some(k) => (if |a.at| > 0 then EndOf(a.doc.items, k) else Nowhere) case None => Nowhere
   }
 
   function Apply(a: State, c: Command): (r: State)
@@ -636,11 +864,18 @@ module App {
     case Paste(id, from, to, own, html, plain) =>
       var i := IndexOf(s, id); if i < |s| then OnPaste(a, i, from, to, Paste.Parse(own, html, plain)) else a
     case Replace(items) => OnReplace(a, items)
-    case ZoomTo(to) => a.(zoom := to, query := "", group := NoGroup)
+    case ZoomTo(to) =>
+      a.(zoom := match to case None => None case Some(id) => Some(Mirror.OwnId(s, id)), at := [], query := "", group := NoGroup,
+         // The row of a mirror is not on the page of its original.
+         cursor := if to.Some? && a.cursor.Caret? && a.cursor.id == to.value then a.cursor.(id := Mirror.OwnId(s, to.value)) else a.cursor)
     case ZoomOut => OnZoomOut(a).(group := NoGroup)
-    case Search(q) => a.(query := q, group := NoGroup)
+    case Search(q) => a.(query := q, at := [], group := NoGroup)
     case ToggleHideDone => a.(hideDone := !a.hideDone)
-    case SetCursor(k) => a.(cursor := k)
+    case SetCursor(k, at) => a.(cursor := k, at := at)
+    case PutMirror(of, id) =>
+      var i, j := IndexOf(s, id), IndexOf(s, of);
+      if i < |s| && j < |s| && i != j then OnPutMirror(a, i, s[j]) else a
+    case MirrorTo(x, y, _, _) => OnRun(a, c, x, y)
     case Extend(down) => OnExtend(a, down)
     case Undo => UndoLast(a)
     case Redo => RedoLast(a)
@@ -703,7 +938,7 @@ module App {
   function Fresh(): (r: State)
     ensures Good(r)
   {
-    State(Doc([Blank(0)], 1), Nowhere, None, false, "", [], [], NoGroup)
+    State(Doc([Blank(0)], 1), Nowhere, None, [], false, "", [], [], NoGroup)
   }
 
   // The state for a saved outline, or None if the text is not one.
@@ -712,7 +947,7 @@ module App {
   {
     match Opml.Read(file)
     case Bad(_) => None
-    case Good(items) => Some(State(Doc(items, |items|), Nowhere, None, false, "", [], [], NoGroup))
+    case Good(items) => Some(State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup))
   }
 
   function Save(a: State): string
@@ -758,12 +993,22 @@ module App {
     match RunOf(a, x, y)
     case None => None
     case Some((b, e)) =>
-      var blk := a.doc.items[b..e];
       BlockLoose(a.doc.items, b, e);
-      var kept := if cut then blk else Copies(blk);
+      var blk := a.doc.items[b..e];
+      var kept := if cut then (if Mirror.AnyMirror(a.doc.items, 0, |a.doc.items|) then Mirror.Taken(a.doc.items, b, e, b, []) else blk) else Copies(blk);
       ShiftLoose(kept, 0);
       var top := Shift(kept, 0);
       Some(Clip(Opml.Write(top), Paste.ToHtml(top), Paste.ToPlain(top)))
+  }
+
+  // Copies mirrors of items instead of the items. The items need references.
+  // Other applications get the text.
+  function CopyMirrors(a: State, x: nat, y: nat): Option<Clip>
+    requires Good(a)
+  {
+    match RunOf(a, x, y)
+    case None => None
+    case Some((b, e)) => var top := MirrorsOf(a.doc.items, b, e, 0); Some(Clip(Opml.Write(top), Paste.ToHtml(top), Paste.ToPlain(top)))
   }
 
   // A part of one text.

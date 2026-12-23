@@ -254,12 +254,13 @@ module Entries {
   function EntriesMark(): string { "entries" }
   function SessionsMark(): string { "sessions" }
 
+  // A mirror shows an entry that is somewhere else, so it does not count.
   function SpansFrom(s: seq<Item>, i: nat, e: nat, now: nat): seq<Span>
     requires i <= e <= |s|
     decreases e - i
   {
     if i == e then []
-    else (match SpanOf(s, s[i], now) case Some(x) => [x] case None => []) + SpansFrom(s, i + 1, e, now)
+    else (match if Value(s[i], MirrorKey()) != "" then None else SpanOf(s, s[i], now) case Some(x) => [x] case None => []) + SpansFrom(s, i + 1, e, now)
   }
 
   // All entries, in the order of the outline.

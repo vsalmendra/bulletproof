@@ -206,10 +206,10 @@ module Calendar {
 
   // An item is on a day exactly when it mentions the date, whether it is a
   // task, a session, a time entry or anything else. Only the pages of days
-  // are left out.
+  // are left out, and mirrors, because the item they show is in the calendar.
   ghost predicate Lands(s: seq<Item>, i: nat, f: Found)
   {
-    exists k :: i <= k < |s| && s[k].id == f.id && Value(s[k], DayKey()) == "" && Mentions(s[k], f.day)
+    exists k :: i <= k < |s| && s[k].id == f.id && Value(s[k], DayKey()) == "" && Value(s[k], MirrorKey()) == "" && Mentions(s[k], f.day)
   }
 
   function FindFrom(s: seq<Item>, i: nat, acc: seq<Found>): (r: seq<Found>)
@@ -219,7 +219,7 @@ module Calendar {
   {
     if i == |s| then acc
     else
-      var here := if Value(s[i], DayKey()) != "" then [] else OnDays(DaysOf(s[i]), s[i].id);
+      var here := if Value(s[i], DayKey()) != "" || Value(s[i], MirrorKey()) != "" then [] else OnDays(DaysOf(s[i]), s[i].id);
       assert forall f :: Lands(s, i, f) <==> f in here || Lands(s, i + 1, f);
       FindFrom(s, i + 1, if |here| == 0 then acc else acc + here)
   }
@@ -234,7 +234,7 @@ module Calendar {
   lemma StampedLands(s: seq<Item>, i: nat, t: nat, rest: string)
     requires i < |s| && s[i].text == DayText(t) + rest && t < EndOfTime()
     requires |rest| > 0 ==> !IsDigit(rest[0])
-    requires Value(s[i], DayKey()) == ""
+    requires Value(s[i], DayKey()) == "" && Value(s[i], MirrorKey()) == ""
     ensures Found(t / 86400, s[i].id) in Find(s)
   {
     var d := DateOf(t / 86400);
@@ -284,7 +284,7 @@ module Calendar {
     else
       var name := DateText(DateOf(day));
       match RowWith(a.doc.items, DayKey(), name, 0)
-      case Some(i) => App.Settle(a.(zoom := Some(a.doc.items[i].id), query := "", cursor := App.Nowhere, group := App.NoGroup))
+      case Some(i) => App.Settle(a.(zoom := Some(a.doc.items[i].id), at := [], query := "", cursor := App.Nowhere, group := App.NoGroup))
       case None =>
         var home := [Item(0, 0, "Calendar", "", false, true, [Pair(MarkKey(), CalendarMark())])];
         var page := [Item(0, 0, name, "", false, false, [Pair(DayKey(), name)]), Item(0, 1, "", "", false, false, [])];
@@ -296,7 +296,7 @@ module Calendar {
           case Some(c) =>
             var q := PagePlace(d.items, c, day, c + 1);
             var made := App.Commit(a, App.PasteAt(d, q, d.items[c].depth + 1, page), App.Caret(d.next + 1, App.TextField, 0), App.NoGroup);
-            App.Settle(made.(zoom := Some(d.next), query := ""))
+            App.Settle(made.(zoom := Some(d.next), at := [], query := ""))
   }
 
   // The items that an item is nested under, outermost first.

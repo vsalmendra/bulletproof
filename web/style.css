@@ -290,3 +290,6 @@ body.timed #page { padding-left: 62px; }
 #suggest button:hover, #suggest [aria-selected=true] { background: var(--wash); }
 #suggest small { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .linkbox { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
+
+/* Mirrors */
+.row.mirror .handle::before { width: 9px; height: 9px; border-radius: 2px; background: none; border: 2px solid var(--bullet); transform: rotate(45deg); }

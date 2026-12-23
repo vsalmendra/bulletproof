@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -47,7 +47,17 @@ export function fromDafny(s) {
 }
 
 const num = n => new BigNumber(n)
-const some = v => v === null ? Base.Option.create_None() : Base.Option.create_Some(num(v))
+
+// The same item can be on the page more than once: in its own place, and under
+// each unfolded mirror of an item around it. The page names its rows with
+// keys. A key is the identifier of the item, after those of the mirrors that
+// the row is under, such as '7.12'. Without mirrors it is just a number.
+const keyOf = (at, id) => at.length ? [...Array.from(at, n => n.toString()), id.toString()].join('.') : id.toNumber()
+const placeOf = key => typeof key === 'number' ? [] : String(key).split('.').slice(0, -1)
+const ident = key => num(typeof key === 'number' ? key : String(key).split('.').at(-1))
+const place = list => _dafny.Seq.of(...list.map(num))
+/** A command that applies to a row, at the place where the row is. */
+const at = (key, c) => ({ key, c })
 const option = o => o.is_None ? null : o.dtor_value
 
 // Positions in a text: the browser counts UTF-16 units, Dafny counts code
@@ -57,39 +67,48 @@ export const toUnits = (s, points) => { let n = 0, i = 0; for (const c of s) { i
 
 const field = f => f === 'note' ? App.Field.create_NoteField() : App.Field.create_TextField()
 const K = App.Command
-const cursor = c =>
-  !c ? App.Cursor.create_Nowhere()
-    : 'anchor' in c ? App.Cursor.create_Range(num(c.anchor), num(c.head))
-      : App.Cursor.create_Caret(num(c.id), field(c.field), num(c.pos))
+function setCursor(c) {
+  if (!c) return K.create_SetCursor(App.Cursor.create_Nowhere(), place([]))
+  if ('id' in c) return K.create_SetCursor(App.Cursor.create_Caret(ident(c.id), field(c.field), num(c.pos)), place(placeOf(c.id)))
+  // Items that are selected together are in one place, so what is selected
+  // under a mirror counts as the mirror if the other end is outside of it.
+  const x = String(c.anchor).split('.'), y = String(c.head).split('.')
+  let n = 0
+  while (n < x.length - 1 && n < y.length - 1 && x[n] === y[n]) n++
+  return K.create_SetCursor(App.Cursor.create_Range(num(x[n]), num(y[n])), place(x.slice(0, n)))
+}
 
 /** Every command the application has. */
 export const command = {
   /** `kinds` are styles that were turned on or off just before typing. */
-  setText: (id, text, pos, join, kinds = []) => K.create_SetText(num(id), toDafny(text), num(pos), join, _dafny.Seq.of(...kinds.map(toDafny))),
-  style: (id, a, b, kind) => K.create_Style(num(id), num(a), num(b), toDafny(kind)),
-  styleRun: (x, y, kind) => K.create_StyleRun(num(x), num(y), toDafny(kind)),
-  setNote: (id, text, pos, join) => K.create_SetNote(num(id), toDafny(text), num(pos), join),
-  enter: (id, a, b) => K.create_Enter(num(id), num(a), num(b)),
-  backspace: id => K.create_Backspace(num(id)),
-  deleteForward: id => K.create_DeleteForward(num(id)),
-  indent: (x, y) => K.create_Indent(num(x), num(y)),
-  outdent: (x, y) => K.create_Outdent(num(x), num(y)),
-  moveUp: (x, y) => K.create_MoveUp(num(x), num(y)),
-  moveDown: (x, y) => K.create_MoveDown(num(x), num(y)),
-  moveTo: (x, y, target, place) => K.create_MoveTo(num(x), num(y), num(target), Edits.Place['create_' + place]()),
-  delete: (x, y) => K.create_Delete(num(x), num(y)),
-  duplicate: (x, y) => K.create_Duplicate(num(x), num(y)),
-  toggleDone: (x, y) => K.create_ToggleDone(num(x), num(y)),
-  setCollapsed: (id, v) => K.create_SetCollapsed(num(id), v),
+  setText: (id, text, pos, join, kinds = []) => at(id, K.create_SetText(ident(id), toDafny(text), num(pos), join, _dafny.Seq.of(...kinds.map(toDafny)))),
+  style: (id, a, b, kind) => at(id, K.create_Style(ident(id), num(a), num(b), toDafny(kind))),
+  styleRun: (x, y, kind) => at(x, K.create_StyleRun(ident(x), ident(y), toDafny(kind))),
+  setNote: (id, text, pos, join) => at(id, K.create_SetNote(ident(id), toDafny(text), num(pos), join)),
+  enter: (id, a, b) => at(id, K.create_Enter(ident(id), num(a), num(b))),
+  backspace: id => at(id, K.create_Backspace(ident(id))),
+  deleteForward: id => at(id, K.create_DeleteForward(ident(id))),
+  indent: (x, y) => at(x, K.create_Indent(ident(x), ident(y))),
+  outdent: (x, y) => at(x, K.create_Outdent(ident(x), ident(y))),
+  moveUp: (x, y) => at(x, K.create_MoveUp(ident(x), ident(y))),
+  moveDown: (x, y) => at(x, K.create_MoveDown(ident(x), ident(y))),
+  moveTo: (x, y, target, place) => at(x, K.create_MoveTo(ident(x), ident(y), ident(target), Edits.Place['create_' + place]())),
+  delete: (x, y) => at(x, K.create_Delete(ident(x), ident(y))),
+  duplicate: (x, y) => at(x, K.create_Duplicate(ident(x), ident(y))),
+  toggleDone: (x, y) => at(x, K.create_ToggleDone(ident(x), ident(y))),
+  setCollapsed: (id, v) => K.create_SetCollapsed(ident(id), v),
   addLast: () => K.create_AddLast(),
   paste: (id, a, b, own, html, plain) =>
-    K.create_Paste(num(id), num(a), num(b), toDafny(own), toDafny(html), toDafny(plain)),
+    at(id, K.create_Paste(ident(id), num(a), num(b), toDafny(own), toDafny(html), toDafny(plain))),
+  /** These two need `timing.giveRefs` first. */
+  putMirror: (of, id) => at(id, K.create_PutMirror(ident(of), ident(id))),
+  mirrorTo: (x, y, target, place) => at(x, K.create_MirrorTo(ident(x), ident(y), ident(target), Edits.Place['create_' + place]())),
   replace: items => K.create_Replace(items),
-  zoomTo: id => K.create_ZoomTo(some(id)),
+  zoomTo: id => K.create_ZoomTo(id === null ? Base.Option.create_None() : Base.Option.create_Some(ident(id))),
   zoomOut: () => K.create_ZoomOut(),
   search: q => K.create_Search(toDafny(q)),
   toggleHideDone: () => K.create_ToggleHideDone(),
-  setCursor: c => K.create_SetCursor(cursor(c)),
+  setCursor,
   extend: down => K.create_Extend(down),
   undo: () => K.create_Undo(),
   redo: () => K.create_Redo(),
@@ -98,16 +117,17 @@ export const command = {
 const T = Timer.Command
 /** Commands for time tracking. Wall times are in seconds, others in milliseconds. */
 export const timing = {
-  toggleTimed: id => T.create_ToggleTimed(num(id)),
-  toggleSingle: id => T.create_ToggleSingle(num(id)),
-  togglePin: id => T.create_TogglePin(num(id)),
-  setLength: (id, minutes) => T.create_SetLength(num(id), num(minutes)),
-  resetTimes: id => T.create_ResetTimes(num(id)),
-  remove: id => T.create_DropItem(num(id)),
+  toggleTimed: id => T.create_ToggleTimed(ident(id)),
+  toggleSingle: id => T.create_ToggleSingle(ident(id)),
+  togglePin: id => T.create_TogglePin(ident(id)),
+  setLength: (id, minutes) => T.create_SetLength(ident(id), num(minutes)),
+  resetTimes: id => T.create_ResetTimes(ident(id)),
+  remove: id => T.create_DropItem(ident(id)),
+  giveRefs: (x, y, now) => at(x, T.create_GiveRefs(ident(x), ident(y), num(now))),
   openDay: day => T.create_OpenDay(num(day)),
-  track: (id, wall, now) => T.create_Track(num(id), num(wall), num(now)),
+  track: (id, wall, now) => T.create_Track(ident(id), num(wall), num(now)),
   pause: (wall, now) => T.create_Pause(num(wall), num(now)),
-  begin: (id, wall, now) => T.create_Begin(num(id), num(wall), num(now)),
+  begin: (id, wall, now) => T.create_Begin(ident(id), num(wall), num(now)),
   finish: (wall, now) => T.create_Finish(num(wall), num(now)),
   interrupt: now => T.create_Break(num(now)),
   uninterrupt: () => T.create_Unbreak(),
@@ -120,7 +140,16 @@ const clock = Timer.__default
 const app = state => state.dtor_app
 
 /** Runs a command of the outliner, or one for time tracking. */
-export const step = (state, cmd) => clock.Step(state, cmd instanceof K ? T.create_Edit(cmd) : cmd)
+export function step(state, cmd) {
+  if ('key' in cmd) {
+    const { key, c } = cmd
+    const here = Array.from(app(state).dtor_at, n => n.toString()).join('.')
+    // The cursor goes where the command applies.
+    if (placeOf(key).join('.') !== here) state = step(state, setCursor({ id: key, field: 'text', pos: 0 }))
+    cmd = c
+  }
+  return clock.Step(state, cmd instanceof K ? T.create_Edit(cmd) : cmd)
+}
 export const fresh = () => clock.Start(api.Fresh(), num(0))
 export const load = text => { const a = option(api.Load(toDafny(text))); return a && clock.Start(a, num(0)) }
 export const save = state => fromDafny(api.Save(app(state)))
@@ -143,7 +172,9 @@ export function view(state) {
   return {
     title: title && item(title),
     crumbs: Array.from(api.Crumbs(app(state)), item),
-    rows: Array.from(api.Rows(app(state)), r => ({ ...item(r.dtor_item), level: r.dtor_level.toNumber(), parent: r.dtor_parent })),
+    rows: Array.from(api.Rows(app(state)), r => ({
+      ...item(r.dtor_item), id: keyOf(r.dtor_at, r.dtor_item.dtor_id), level: r.dtor_level.toNumber(), parent: r.dtor_parent, mirror: r.dtor_mirror,
+    })),
     hideDone: app(state).dtor_hideDone,
     query: fromDafny(app(state).dtor_query),
     cursor: getCursor(state),
@@ -154,16 +185,16 @@ export function view(state) {
 }
 
 export function getCursor(state) {
-  const c = app(state).dtor_cursor
-  if (c.is_Caret) return { id: c.dtor_id.toNumber(), field: c.dtor_field.is_NoteField ? 'note' : 'text', pos: c.dtor_pos.toNumber() }
-  if (c.is_Range) return { anchor: c.dtor_anchor.toNumber(), head: c.dtor_head.toNumber() }
+  const c = app(state).dtor_cursor, at = app(state).dtor_at
+  if (c.is_Caret) return { id: keyOf(at, c.dtor_id), field: c.dtor_field.is_NoteField ? 'note' : 'text', pos: c.dtor_pos.toNumber() }
+  if (c.is_Range) return { anchor: keyOf(at, c.dtor_anchor), head: keyOf(at, c.dtor_head) }
   return null
 }
 
 export const zoomOf = state => option(app(state).dtor_zoom)?.toNumber() ?? null
 /** The position of the zoomed item. After saving and loading, it is its id. */
-export const zoomIndex = state => option(api.RootRow(app(state)))?.toNumber() ?? null
-export const indexOf = (state, id) => app(state).dtor_doc.dtor_items.findIndex(x => x.dtor_id.eq(id))
+export const zoomIndex = state => option(api.PageRoot(app(state)))?.toNumber() ?? null
+export const indexOf = (state, id) => app(state).dtor_doc.dtor_items.findIndex(x => x.dtor_id.eq(ident(id)))
 export const count = state => app(state).dtor_doc.dtor_items.length
 
 /** The items in a backup, or the reason why it cannot be read. */
@@ -172,10 +203,10 @@ export function readBackup(text) {
   return r.is_Good ? { items: r.dtor_items } : { error: fromDafny(r.dtor_why) }
 }
 
-export function copy(state, x, y, cut = false) {
-  const c = option(api.Copy(app(state), num(x), num(y), cut))
-  return c && { own: fromDafny(c.dtor_own), html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
-}
+const clip = c => c && { own: fromDafny(c.dtor_own), html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
+export const copy = (state, x, y, cut = false) => clip(option(api.Copy(app(state), ident(x), ident(y), cut)))
+/** Mirrors of the items, for the clipboard. The items need references. */
+export const copyMirrors = (state, x, y) => clip(option(api.CopyMirrors(app(state), ident(x), ident(y))))
 
 /** A clipping as if it had been copied and not cut. */
 export function asCopy(own) {
@@ -185,7 +216,7 @@ export function asCopy(own) {
   if (!items.length) return ''
   s = clock.Start(s, num(0))
   const top = Array.from(items).filter(x => x.dtor_depth.isZero())
-  return copy(s, top[0].dtor_id, top.at(-1).dtor_id)?.own ?? ''
+  return copy(s, top[0].dtor_id.toNumber(), top.at(-1).dtor_id.toNumber())?.own ?? ''
 }
 
 /** The text of an item in pieces, each with its look: plain, a tag or a link, and its styles. */
@@ -197,12 +228,14 @@ export const pieces = raw => Array.from(Format.__default.Pieces(raw), p => {
 
 /** A part of one text for the clipboard. */
 export function copyText(state, id, a, b) {
-  const c = api.CopyText(app(state), num(id), num(a), num(b))
+  const c = api.CopyText(app(state), ident(id), num(a), num(b))
   return { html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
 }
 
 /** Where the tag that ends at `pos` begins, or null. Positions are in code points. */
 export const tagStart = (text, pos) => option(Text.__default.TagStart(toDafny(text), num(pos)))?.toNumber() ?? null
+
+const isMirror = x => Mirror.__default.IsMirror(x)
 
 const tagsOf = new WeakMap()
 let tagsIn = null, allTags = []
@@ -212,6 +245,7 @@ export function tags(state) {
   if (items === tagsIn) return allTags
   const seen = new Map()
   for (const x of items) {
+    if (isMirror(x)) continue
     let list = tagsOf.get(x)
     if (!list) {
       list = [x.dtor_text, x.dtor_note].filter(t => t.length && /[#@]/.test(fromDafny(t)))
@@ -269,7 +303,8 @@ export const report = (state, period, wall) =>
 export const marked = (state, what) => option(clock.MarkedItem(state, Entries.__default[what]()))?.toNumber() ?? null
 export const isTimed = (state, id) => {
   const s = app(state).dtor_doc.dtor_items
-  const x = s.find(i => i.dtor_id.eq(id))
+  const own = Mirror.__default.OwnId(s, ident(id))
+  const x = s.find(i => i.dtor_id.eq(own))
   return !!x && Outline.__default.Get(x.dtor_meta, toDafny('timed')).is_Some
 }
 
@@ -304,7 +339,7 @@ export function found(state) {
 export const dayPages = state => new Set(Array.from(calendar.Pages(app(state).dtor_doc.dtor_items, num(0)), f => f.dtor_day.toNumber()))
 /** The day whose page is open, or null. */
 export const openDay = state => {
-  const r = option(api.RootRow(app(state)))
+  const r = option(api.PageRoot(app(state)))
   return r === null ? null : option(calendar.DayOfPage(app(state).dtor_doc.dtor_items[r.toNumber()]))?.toNumber() ?? null
 }
 /** The month that a day is in. */
@@ -315,4 +350,18 @@ export function monthWith(day) {
 export const itemOf = (state, id) => {
   const i = indexOf(state, id)
   return i < 0 ? null : { ...item(app(state).dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(app(state), num(id)), item) }
+}
+
+/** Items whose text has all the words, to choose one that a mirror can show. */
+export function choices(state, words, except, max) {
+  const items = app(state).dtor_doc.dtor_items, want = words.toLowerCase().split(/\s+/).filter(Boolean)
+  const own = Mirror.__default.OwnId(items, ident(except)), found = []
+  for (const x of items) {
+    if (found.length === max) break
+    const text = fromDafny(x.dtor_text)
+    if (!text.trim() || isMirror(x) || x.dtor_id.eq(own)) continue
+    const low = text.toLowerCase()
+    if (want.every(w => low.includes(w))) found.push(itemOf(state, x.dtor_id.toNumber()))
+  }
+  return found
 }

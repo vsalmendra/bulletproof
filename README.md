@@ -13,6 +13,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Bold, italic, underline, strikethrough, code, links, and highlight and text colours, for selected text or several items. Formatting is kept when text is pasted, split, joined and backed up.
 - Notes under an item. Notes have no formatting.
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
+- Mirrors: the same item in several places. See below.
 - Search that ignores case, in Latin, Greek and Cyrillic.
 - Undo and redo for everything, including a restore.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
@@ -23,7 +24,19 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, sync, mirrors, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+Compared to Workflowy it leaves out sharing, sync, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+
+## Mirrors
+
+A mirror (◇) is an item that is somewhere else too. A change in one place shows in all of them: the text, the note, whether it is done, and everything nested under it.
+
+To make one, type `((` and the beginning of the item's text, or copy the item with "Copy as mirror" (Alt+Shift+M, ⌘⇧M) and paste it, or drag it with Alt. Clicking the bullet of a mirror opens the original.
+
+- Deleting a mirror leaves the original. Deleting the original turns one of its mirrors into the original, so nothing is lost while a mirror is left.
+- Nothing counts twice. In a list of timed tasks a mirror is one task, and its time is kept on the original. The calendar and the reports only look at originals.
+- A mirror inside its own original stays folded, and mirrors unfold up to three deep inside each other.
+- An item that has mirrors cannot be joined with the one above it with Backspace.
+- Other outliners that open a backup show a mirror as an item with the same text, without what is nested under it.
 
 ## Calendar
 
@@ -56,11 +69,12 @@ These data are metadata of the items: pairs of a key and a value, saved in backu
 | `Paste.dfy` | Clipboard | Pasted lines are nested exactly as their indentation shows |
 | `Format.dfy` | Styles of parts of a text | Styling a part changes that style there and nothing else. Typing keeps the styles of the text around it. The pieces that are shown add up to the text |
 | `App.dfy` | State, commands and undo | No command can make the outline invalid. Undo gives back the outline from before the last command. The cursor is always at a visible row |
+| `Mirror.dfy` | Mirrors | After every change, each mirror has an original that exists and the same text, note and state. Making them agree never changes an original. A mirror that takes the place of a deleted original gets everything that was nested under it. No item counts twice in a timed list |
 | `Dates.dfy` | Dates and times | A date or number that is written can be read back |
 | `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children |
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
 | `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
-| `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Every session and entry is, as long as its text starts with its date |
+| `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. `Base.dfy` has one run-time check, which stops the program if a sequence has more than 2³² elements.
