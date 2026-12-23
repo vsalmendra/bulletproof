@@ -1,7 +1,7 @@
 // The bridge to the log of changes, which is generated from Dafny. It only
 // converts values: between versions of bullets there and plain objects, which
 // can be stored in the browser and written as JSON.
-import { _dafny, BigNumber, Base, Outline, Versions, History } from './generated.js'
+import { _dafny, BigNumber, Base, Outline, Versions, History, Sync } from './generated.js'
 import { toDafny, fromDafny } from './core.js'
 
 const L = History.__default
@@ -72,3 +72,20 @@ export const again = (from, to, id) => { const r = L.Again(from, to, num(id)); r
 export const checkpointDue = (changes, versions, size) => L.CheckpointDue(num(changes), num(versions), num(size))
 export const follows = (head, first) => L.Follows(num(head), num(first))
 export const purgeUpTo = (older, newer) => L.PurgeUpTo(num(older), num(newer)).toNumber()
+
+// ----- Files on Google Drive -----
+
+const S = Sync.__default
+const toFiles = files => list(files.map(f => Sync.File.create_File(num(f.n), f.whole, num(Math.max(0, Math.round(f.age))))))
+// There can be two files with the same number, if two devices were at it.
+const named = (files, r) => {
+  const keys = new Set(Array.from(r, f => `${f.dtor_whole}${f.dtor_n}`))
+  return files.filter(f => keys.has(`${f.whole}${f.n}`))
+}
+/** The files that a device needs that has everything up to `have`. */
+export function toRead(files, have) {
+  const [r, top, enough] = S.ToRead(toFiles(files), num(have))
+  return { files: named(files, r), top: top.toNumber(), enough }
+}
+/** Files that are not needed any more, at most `max`. */
+export const toRemove = (files, minAge, max) => named(files, S.ToRemove(toFiles(files), num(minAge), num(max)))

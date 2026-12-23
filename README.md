@@ -1,6 +1,6 @@
 # Bulletproof
 
-An outliner in the style of Workflowy that runs entirely in the browser. There is no server and no account: the outline is kept in the browser's storage, and the app regularly offers to download a backup.
+An outliner in the style of Workflowy that runs entirely in the browser. There is no server and no account: the outline is kept in the browser's storage and, if you like, in your Google Drive. The app regularly offers to download a backup.
 
 What sets it apart is that the outliner itself is written in [Dafny](https://dafny.org), with specifications that are checked by a theorem prover. The JavaScript that runs in the browser is generated from that code.
 
@@ -71,6 +71,19 @@ The outline is a log of changes in the browser's database (IndexedDB). Every ite
 - What was typed just before closing is noted in `localStorage`, in case the database gets it too late.
 - An outline from an older version, which was one text in `localStorage`, is taken over the first time, and that text is left as it was.
 
+## Google Drive
+
+"Save to Google Drive…" in the menu connects the page to a Google account. The outline is then also saved to a folder called "Bulletproof" there, and devices that are connected to the same account share it.
+
+- Each file is a change, or a checkpoint with everything so far. Files are never edited.
+- Each file names the id of the next one. Google accepts an id only once, so one device can write the next change, and the others read it first. If two devices change the same item, the one that saves later wins for that item.
+- A few seconds after a change it is sent, and every half minute the page looks for changes of other devices.
+- Files that a checkpoint has made unnecessary go to Drive's trash after 30 days.
+- The app asks for the `drive.file` permission, which only covers files that it made. Nothing is loaded from Google before you connect.
+- Without a server, Google gives access for an hour at a time. After that the page shows "Reconnect", and changes stay in the browser until you click it.
+
+To run your own copy, make an OAuth client ID for a web application in the Google Cloud console and put it in `web/google.js`. It is not a secret.
+
 ## What is proved
 
 | File | Contents | Main results |
@@ -92,6 +105,7 @@ The outline is a log of changes in the browser's database (IndexedDB). Every ite
 | `Place.dfy`, `Sort.dfy` | The order of items as numbers | The numbers put the items in the order of the outline |
 | `Rows.dfy` | From versions to an outline | Any set of versions gives a valid outline with every item once, even if devices moved items into each other |
 | `History.dfy` | Saving and reading the log | Reading gives back the outline that was saved. A change has only versions that are new, and nothing of other tabs is lost when changes are put together |
+| `Sync.dfy` | Files on Google Drive | A device that reads the chosen files has every change. Removing old files never removes one that is needed |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. There are a few run-time checks (`expect`), which stop the program instead of computing a wrong answer if a sequence has billions of elements.
@@ -99,7 +113,7 @@ Nothing is assumed: there are no `assume` statements, axioms or external functio
 What the proofs do not cover:
 
 - Dafny itself: the verifier, the translation to JavaScript, its runtime library and bignumber.js.
-- `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. That only one tab can add the next change relies on the browser's database. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
+- `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. That only one tab can add the next change relies on the browser's database, and that only one device can, on Google Drive refusing an id that is taken. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
 - Whether the specifications say the right thing. For example, which part of a split item keeps the note is a choice, not a theorem.
 
 The tests in `test/` run the generated code on examples from other applications, and the whole app in a browser.

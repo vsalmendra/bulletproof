@@ -4,6 +4,7 @@
 import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
+import { makeSync } from './sync.js'
 import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
@@ -943,6 +944,7 @@ $('more').onclick = () => {
     { label: 'Download backup', act: download },
     { label: 'Restore from backup…', act: () => $('file').click() },
     el('label', {}, 'Offer a backup', every),
+    { label: 'Save to Google Drive…', act: showDrive },
     '-',
     { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
     { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
@@ -1020,8 +1022,53 @@ function notice(id, text, buttons) {
 }
 function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 
+// ----- Google Drive -----
+
+const drive = makeSync(store.drive, () => store.flush(), showDriveState)
+store.onStored = drive.soon
+
+function connectDrive() {
+  drive.connect().catch(e => {
+    if (!e.kind) console.error(e)
+    notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', () => {}]])
+  })
+}
+function showDriveState() {
+  const { on, state, message, at } = drive.status, button = $('drive')
+  button.hidden = !on
+  if (!on) return
+  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved' }[state] ?? ''
+  $('drivetext').textContent = text
+  button.classList.toggle('warn', state === 'sign-in' || state === 'problem')
+  button.title = state === 'saved' ? `Saved to Google Drive at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    : state === 'sign-in' ? 'Google Drive needs your approval again. Your changes are saved in this browser until then.'
+    : state === 'busy' ? 'Saving to Google Drive…' : `Google Drive: ${message}`
+  button.setAttribute('aria-label', button.title)
+  if (state === 'saved') { clearNotice('drive'); offerBackup() }
+}
+$('drive').onclick = () => drive.status.state === 'sign-in' ? connectDrive() : showDrive()
+
+async function showDrive() {
+  const { on, account, state } = drive.status
+  if (!on) {
+    return ask('Save to Google Drive', el('div', {},
+      el('p', { textContent: 'Your outline is saved to a folder called “Bulletproof” in your Google Drive, and still in this browser. Connect your other devices too, and changes on all of them are put together.' }),
+      el('p', { textContent: 'The app can only see the files that it makes itself. There is no server in between.' }),
+      el('p', { textContent: 'Google gives access for an hour at a time. After that, click “Reconnect” at the top. Until you do, changes are saved in this browser.' })),
+    [['Cancel'], ['Connect', connectDrive, true]])
+  }
+  const url = await drive.folder
+  ask('Google Drive', el('div', {},
+    el('p', { textContent: `${$('drive').title}${account ? ` (${account})` : ''}.` }),
+    url && el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Open the folder' })),
+    el('p', { textContent: 'Do not change the files there. Those that are no longer needed are removed after 30 days.' })),
+  [['Stop saving there', () => drive.stop()], state === 'sign-in' ? ['Reconnect', connectDrive] : ['Save now', () => drive.sync()], ['Close', null, true]])
+}
+
+// ----- Reminders -----
+
 function offerBackup() {
-  if (!store.backupDue()) return clearNotice('backup')
+  if (drive.recent || !store.backupDue()) return clearNotice('backup')
   notice('backup', store.backup.last
     ? `Your last backup is from ${new Date(store.backup.last).toLocaleDateString()}. Your outline is only stored in this browser.`
     : 'Your outline is only stored in this browser. Download a backup to keep it safe.',
@@ -1238,6 +1285,9 @@ if (!before && !matchMedia('(pointer: coarse)').matches && core.count(state) ===
   run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
 }
 
+showDriveState()
+// Another device may have gone on with the session.
+await Promise.race([drive.started, new Promise(yes => setTimeout(yes, 5000))])
 if (navigator.locks) {
   navigator.locks.request('bulletproof.clock', { ifAvailable: true }, lock => {
     if (lock) { own(); return new Promise(() => {}) }

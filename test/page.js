@@ -2,7 +2,7 @@
 // opens, so opening it includes waiting until it is drawn.
 import { test as base, expect } from '@playwright/test'
 
-function wait(page) {
+export function wait(page) {
   for (const name of ['goto', 'reload']) {
     const plain = page[name].bind(page)
     page[name] = async (...args) => {

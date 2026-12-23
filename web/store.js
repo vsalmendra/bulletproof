@@ -50,6 +50,7 @@ const journal = makeJournal({
   async quiet() { while (store.busy()) await sleep(200) },
   show: (items, again) => store.onOther(core.fromItems(items), again),
   seen,
+  changed: () => store.onStored(),
 })
 
 function report(e) {
@@ -70,6 +71,10 @@ export const store = {
   onFail: () => {},
   onOther: () => {},
   onSeen: () => {},
+  /** There is something new in the database. */
+  onStored: () => {},
+  /** What the log knows about Google Drive. */
+  drive: journal.drive,
   onLate: () => {},
 
   /** The saved state, or a new one. */
