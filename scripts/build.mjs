@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { read } from './releases.mjs'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const at = (...p) => path.join(root, ...p)
@@ -31,6 +32,10 @@ writeFileSync(at('dist/generated.js'),
 cpSync(at('web'), at('dist'), { recursive: true })
 cpSync(at('node_modules/bignumber.js/bignumber.mjs'), at('dist/bignumber.js'))
 cpSync(at('LICENSE'), at('dist/LICENSE.txt'))
+
+// The release notes are part of the code, so the version that the app shows is
+// always the one that is running.
+writeFileSync(at('dist/releases.js'), `export const releases = ${JSON.stringify(read(), null, 1)}\n`)
 
 // Open pages compare their version with this file, and reload when it changes.
 const hash = data => createHash('sha256').update(data).digest('hex')

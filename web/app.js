@@ -9,6 +9,7 @@ import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
+import { releases } from './releases.js'
 import { watchForUpdates, placeBefore } from './update.js'
 import { canInstall, install } from './install.js'
 import { $, el, svg } from './dom.js'
@@ -16,6 +17,7 @@ import { $, el, svg } from './dom.js'
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const outline = $('outline')
 const titleBox = $('title')
+const { version } = releases[0]
 
 // ----- State -----
 
@@ -181,7 +183,9 @@ function draw() {
     growNotes([titleBox])
   } else { titleBox.replaceChildren(); delete titleBox.dataset.id }
 
-  const crumbs = [el('button', { type: 'button', className: 'home', textContent: 'Home', onclick: () => zoom(null) })]
+  const crumbs = [el('button', { type: 'button', className: 'home', textContent: 'Home', onclick: () => zoom(null) }),
+    el('button', { type: 'button', className: 'version', textContent: version, title: 'Release notes',
+      ariaLabel: `Version ${version}, release notes`, onclick: showReleases })]
   for (const c of v.title ? v.crumbs : []) {
     crumbs.push(el('span', { className: 'sep', textContent: '›' }),
       el('button', { type: 'button', textContent: fromDafny(c.text) || 'Untitled', onclick: () => zoom(c.id) }))
@@ -975,6 +979,7 @@ $('more').onclick = () => {
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo },
     '-',
     { label: 'Keyboard shortcuts', keys: keys('Ctrl+/', '⌘/'), act: showHelp },
+    { label: 'Release notes', act: showReleases },
     ...canInstall() ? [{ label: 'Install as an app…', act: install }] : [],
     { label: 'About Bulletproof', href: 'about.html' },
     { label: 'Privacy policy', href: 'privacy.html' },
@@ -1006,6 +1011,15 @@ function showHelp() {
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]
   ask('Keyboard shortcuts', el('dl', {}, ...list.flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })])), [['Close', null, true]])
+}
+
+function showReleases() {
+  const day = date => new Date(`${date}T00:00`).toLocaleDateString('en', { year: 'numeric', month: 'long', day: 'numeric' })
+  // The list scrolls by itself, so that it begins at the top while Close has the focus.
+  ask('Release notes', el('div', { className: 'releases', tabIndex: 0 }, ...releases.flatMap(r => [
+    el('h3', {}, r.version, el('small', { textContent: day(r.date) })),
+    el('ul', {}, ...r.notes.map(n => el('li', { textContent: n }))),
+  ])), [['Close', null, true]])
 }
 
 // ----- Backup and restore -----
