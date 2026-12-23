@@ -166,9 +166,17 @@ export const lastSeen = state => option(clock.LastSeen(state.dtor_doc.dtor_items
 /** Takes over the time that older versions kept outside of the outline. */
 export const takeOver = (state, last, pending) => clock.TakeOver(state, num(last), num(pending))
 
+const MARK = Entries.__default.MarkKey()
+/** Which of the app's own items this is: calendar, tracking, entries or sessions. Others have ''. */
+const systemOf = x => {
+  if (!x.dtor_meta.length) return ''
+  const mark = option(Outline.__default.Get(x.dtor_meta, MARK))
+  return mark ? fromDafny(mark) : ''
+}
+
 const item = x => ({
   id: x.dtor_id.toNumber(), text: x.dtor_text, note: x.dtor_note,
-  done: x.dtor_done, collapsed: x.dtor_collapsed, raw: x,
+  done: x.dtor_done, collapsed: x.dtor_collapsed, system: systemOf(x), raw: x,
 })
 
 /** What to draw. */

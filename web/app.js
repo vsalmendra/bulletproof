@@ -108,6 +108,14 @@ function makeRow(id) {
   return row
 }
 
+// The items that the app itself adds: what they are for, and their icons.
+const systemItems = {
+  calendar: ['The pages of your days', 'M3.5 5h13v11.5h-13zM3.5 8.5h13M7 3v3M13 3v3'],
+  tracking: ['Your tracked time', 'M10 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M10 7.5V11l2.3 1.6M8 2.5h4'],
+  entries: ['One item for each tracked interval', 'M7.5 5h9M7.5 10h9M7.5 15h9M3.5 5h.01M3.5 10h.01M3.5 15h.01'],
+  sessions: ['One item for each session', 'M5 3h10M5 17h10M6 3c0 4 3 5 4 7-1 2-4 3-4 7M14 3c0 4-3 5-4 7 1 2 4 3 4 7'],
+}
+
 function draw() {
   const v = core.view(state)
   shown = v
@@ -120,14 +128,20 @@ function draw() {
     keep.add(x.id)
     let row = rows.get(x.id)
     if (!row) { row = makeRow(x.id); rows.set(x.id, row) }
-    const look = `row${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}`
+    const own = systemItems[x.system]
+    const look = `row${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}${own ? ' system' : ''}`
     if (row.className !== look) row.className = look
     if (row.level !== x.level) {
       row.level = x.level
       row.style.setProperty('--level', x.level)
       row.setAttribute('aria-level', x.level + 1)
     }
-    row.querySelector('.handle').title = x.mirror ? 'A mirror. Click to open the original, drag to move' : 'Click to zoom in, drag to move'
+    const handle = row.querySelector('.handle')
+    if (row.system !== x.system) {
+      row.system = x.system
+      handle.replaceChildren(...own ? [svg(own[1])] : [])
+    }
+    handle.title = own ? `${own[0]}. Click to zoom in, drag to move` : x.mirror ? 'A mirror. Click to open the original, drag to move' : 'Click to zoom in, drag to move'
     const fold = row.querySelector('.fold')
     fold.hidden = !x.parent
     fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
@@ -148,11 +162,12 @@ function draw() {
   // The zoomed item is the heading of the page.
   titleBox.hidden = !v.title
   if (v.title) {
+    const own = systemItems[v.title.system]
     if (titleBox.dataset.id !== String(v.title.id)) {
-      titleBox.replaceChildren(textBox('Title'))
+      titleBox.replaceChildren(textBox('Title'), ...own ? [svg(own[1])] : [])
       titleBox.dataset.id = v.title.id
     }
-    titleBox.className = v.title.done ? 'done' : ''
+    titleBox.className = `${v.title.done ? 'done' : ''}${own ? ' system' : ''}`
     paint(titleBox.firstChild, v.title)
     drawNote(titleBox, titleBox, v.title, v.cursor)
     growNotes([titleBox])

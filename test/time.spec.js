@@ -241,6 +241,8 @@ test('nothing is saved while time just passes, and other tabs keep their undo hi
 test('a session from an older version goes on after the update', async ({ page }) => {
   await session(page)
   await page.clock.runFor(1000)
+  // The page is closed when the start of the session is stored, which takes a moment.
+  await expect.poll(async () => JSON.stringify(await stored(page))).toContain('own-since')
   // Older versions kept the last 20 seconds outside of the outline.
   await makeOlder(page)
   await page.evaluate(() => {

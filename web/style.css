@@ -298,6 +298,17 @@ body.timed #page { padding-left: 62px; }
 #suggest small { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .linkbox { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
 
+/* The items that the app itself adds: the calendar and the tracked time */
+.row.system .handle { color: var(--accent); }
+.row.system .handle::before { content: none; }
+.row.system .handle svg { width: 17px; height: 17px; stroke-width: 1.8; }
+.row.system.folded .handle { background: radial-gradient(circle, var(--line) 0 11.5px, transparent 12px); }
+.row.system .handle:hover { background: radial-gradient(circle, var(--faint) 0 11.5px, transparent 12px); }
+.row.system > .body > .text { color: var(--soft); font-weight: 550; }
+#title.system { position: relative; }
+#title.system > svg { position: absolute; left: 0; top: 5px; width: 23px; height: 23px; color: var(--accent); }
+#title.system > .text { padding-left: 33px; }
+
 /* Mirrors */
 .row.mirror .handle::before { width: 9px; height: 9px; border-radius: 2px; background: none; border: 2px solid var(--bullet); transform: rotate(45deg); }
 

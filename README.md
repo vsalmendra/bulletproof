@@ -55,6 +55,8 @@ Every item that mentions a date, in its text or its note, is in the calendar on 
 
 A day can also have a page of its own to write on. It is an item under "Calendar", made when it is first opened.
 
+The items that the app itself adds (Calendar, Time tracking, Sessions and Time entries) have an icon in place of the bullet. They can be renamed and moved like any item. Deleting one deletes what is in it, which undo takes back, and the app adds a new one when it needs it.
+
 ## Time tracking
 
 The clock in the bar opens a side pane. A project is an item at the top level, and time is tracked for the project of the page that is open.
