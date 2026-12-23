@@ -60,6 +60,7 @@ A day can also have a page of its own to write on. It is an item under "Calendar
 The clock in the bar opens a side pane. A project is an item at the top level, and time is tracked for the project of the page that is open.
 
 - **Entries.** Every tracked interval becomes an item under "Time tracking → Time entries", such as `2026-12-15 12:00 – 13:30 Garden`. The text is what counts: correct it, delete it, or type a new line, and the reports follow. Reports show the time for each project today, this week, last month and so on. Weeks start on Monday.
+- **When tracking began.** Forgot to start it? Click "Since 12:00" in the pane to move the start of what is being tracked, also to an earlier day. It cannot be in the future or after the start of the open session. If it overlaps an earlier entry, the pane says so and offers to begin where that one ended. Changing the text of the running entry does the same.
 - **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps. A task is meant to take 10 minutes. Click its time, or choose "Edit time…" in its menu, to allot it another time or to correct the time spent on it. These changes are not part of the undo history.
 - **Sessions.** While its project is tracked, a list can have a session with a countdown. Its time goes to the first open task, or to the one chosen with ▶. Pausing ends the session. Each session is an item under "Time tracking → Sessions".
 

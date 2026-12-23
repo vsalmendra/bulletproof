@@ -519,6 +519,95 @@ module Timer {
                    DropKey(x.id, RunningKey()), DropKey(x.id, SeenKey())])
   }
 
+  // ----- Changing when tracking began -----
+
+  // What it means to let the running entry begin at another time.
+  datatype StartPlan = StartPlan(
+    start: nat,              // when it would begin
+    future: bool,            // that is later than now, and not possible
+    session: Option<nat>,    // that is later than when the open session began, which is not possible either
+    clash: Option<Span>)     // the entry that ends last, if it ends after that: the time in both would count twice
+
+  // The entry that ends last among those that began before now, without the
+  // one that is running.
+  function LatestFrom(s: seq<Item>, i: nat, e: nat, skip: nat, wall: nat): (r: Option<Span>)
+    requires i <= e <= |s|
+    ensures r.Some? ==> r.value.start < wall
+    ensures forall k :: i <= k < e && k != skip && Value(s[k], MirrorKey()) == "" && SpanOf(s, s[k], wall).Some? && SpanOf(s, s[k], wall).value.start < wall
+              ==> r.Some? && SpanOf(s, s[k], wall).value.end <= r.value.end
+    decreases e - i
+  {
+    if i == e then None
+    else
+      var rest := LatestFrom(s, i + 1, e, skip, wall);
+      if i == skip || Value(s[i], MirrorKey()) != "" then rest
+      else match SpanOf(s, s[i], wall)
+        case None => rest
+        case Some(x) => if x.start < wall && (rest.None? || rest.value.end < x.end) then Some(x) else rest
+  }
+
+  // `from` is a whole minute. If another entry ends in that minute, this one
+  // begins when that one ends.
+  function PlanStart(s: seq<Item>, from: nat, wall: nat): StartPlan
+  {
+    var latest := match (EntryRow(s), RowWith(s, MarkKey(), EntriesMark(), 0))
+      case (Some(e), Some(i)) => LatestFrom(s, i + 1, End(s, i), e, wall)
+      case _ => None;
+    var start := if latest.Some? && latest.value.end / 60 == from / 60 then latest.value.end else from;
+    var session := match SessionRow(s) case None => None case Some(i) => Some(Amount(s[i], StartKey()));
+    StartPlan(start, start > wall, if session.Some? && start / 60 > session.value / 60 then session else None,
+              if latest.Some? && latest.value.end > start then latest else None)
+  }
+
+  // The time that is possible: not after now, and not after the session began.
+  function StartIn(s: seq<Item>, from: nat, wall: nat): (r: nat)
+    ensures r <= wall
+    ensures SessionRow(s).Some? ==> r <= Amount(s[SessionRow(s).value], StartKey())
+  {
+    var start := PlanStart(s, from, wall).start;
+    var a := if start > wall then wall else start;
+    match SessionRow(s)
+    case None => a
+    case Some(i) => if a > Amount(s[i], StartKey()) then Amount(s[i], StartKey()) else a
+  }
+
+  function StartChanges(x: Item, start: nat, name: string): seq<Change>
+  {
+    [PutText(x.id, EntryText(start, None, name)), PutKey(x.id, StartKey(), NatText(start))]
+  }
+
+  function SetStart(t: State, from: nat, wall: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    match EntryRow(s)
+    case None => t
+    case Some(i) =>
+      match ReadLine(s[i].text)
+      case None => t
+      case Some(l) => if l.end.Some? then t else Record(t, StartChanges(s[i], StartIn(s, from, wall), l.name))
+  }
+
+  // The entry then lasts from the new start until now.
+  lemma SetStartSets(s: seq<Item>, x: Item, start: nat, name: string, wall: nat)
+    requires CleanItem(x) && Flag(x, RunningKey()) && start <= wall && start < EndOfTime()
+    requires CleanText(EntryText(start, None, name))
+    ensures var y := ItemAll(x, StartChanges(x, start, name));
+            SpanOf(s, y, wall).Some? && SpanOf(s, y, wall).value.start == start && SpanOf(s, y, wall).value.end == wall
+  {
+    var c := StartChanges(x, start, name);
+    var x1 := Item1(x, c[0]);
+    assert x1.meta == x.meta;
+    AmountPut(x1, StartKey(), start);
+    ItemTwo(x, c[0], c[1]);
+    var y := Item1(x1, c[1]);
+    assert CleanNote(NatText(start)) by { NatRoundTrip(start); }
+    assert Value(y, StartKey()) == NatText(start);
+    assert Value(y, RunningKey()) == Value(x, RunningKey());
+    RunningRoundTrip(s, y, start, name, wall);
+  }
+
   // ----- Sessions -----
 
   function DefaultLength(): nat { 60 }
@@ -708,6 +797,7 @@ module Timer {
     | GiveRefs(x: nat, y: nat)                 // so that mirrors can refer to the items
     | Track(id: nat, wall: nat)
     | Pause(wall: nat)
+    | StartAt(from: nat, wall: nat)            // when the running entry began, in whole minutes
     | Begin(id: nat, wall: nat)
     | Finish(wall: nat)
     | Break
@@ -891,6 +981,7 @@ module Timer {
     case OpenDay(day) => Calendar.OpenDay(t, day)
     case Track(id, wall) => StartTracking(t, id, wall, now)
     case Pause(wall) => StopTracking(t, wall, now)
+    case StartAt(from, wall) => SetStart(t, from, wall)
     case Begin(id, wall) => StartSession(t, id, wall, now)
     case Finish(wall) => EndSession(t, wall, now)
     case Break => Interrupt(t, now)

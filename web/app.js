@@ -1136,6 +1136,7 @@ const around = {
   run(c, options) { run(c, { focus: false, ...options }) },
   zoom,
   editTime,
+  editStart,
   today: () => Math.floor(wall() / 86400),
   // One pane is open at a time.
   opened() { calendar.set(false) },
@@ -1176,6 +1177,50 @@ function editTime(id) {
   const first = task.leaf ? allotted : spent[1]
   first.focus()
   first.select()
+}
+
+/** Lets the person correct when the tracking that is going on began. */
+function editStart() {
+  const t = pane.now().tracking
+  if (!t) return
+  const day = el('input', { type: 'date', value: core.dayText(t.start), max: core.dayText(wall()), ariaLabel: 'Day' })
+  const time = el('input', { type: 'time', value: core.clockText(t.start), ariaLabel: 'Time' })
+  const hint = el('p', { className: 'hint', role: 'status' })
+  const same = Math.floor(t.start / 60) * 60
+  const chosen = () => { const n = Date.parse(`${day.value}T${time.value}:00Z`) / 1000; return n >= 0 ? n : null }
+  const when = at => `${core.dayText(at) === core.dayText(wall()) ? '' : `${core.dayText(at)} `}${core.clockText(at)}`
+  /** Says what the chosen time means, and whether it is possible. */
+  const check = () => {
+    const from = chosen(), p = from === null ? null : core.planStart(state, from, wall())
+    const bad = !p ? 'Choose a day and a time.' : p.future ? 'That is in the future.'
+      : p.session !== null ? `A session is open since ${when(p.session)}, so tracking cannot begin after it.` : ''
+    $('dialog').querySelector('.main').disabled = !!bad
+    if (bad) hint.replaceChildren(bad)
+    else if (p.clash) {
+      const { name, start, end } = p.clash
+      hint.replaceChildren(`${name || 'Another entry'} was tracked from ${when(start)} to ${when(end)}. The time in both counts twice in the report. `)
+      if (end <= wall() && core.planStart(state, Math.floor(end / 60) * 60, wall()).session === null) {
+        hint.append(el('button', { type: 'button', className: 'link', textContent: `Begin at ${when(end)}`, onclick: () => {
+          day.value = core.dayText(end)
+          time.value = core.clockText(end)
+          check()
+        } }))
+      }
+    } else hint.replaceChildren(`${core.units(Math.max(0, wall() - (from === same ? t.start : p.start)) * 1000)} until now.`)
+    return !bad
+  }
+  const save = () => { if (check() && chosen() !== same) run(core.timing.startAt(chosen(), wall()), { focus: false }) }
+  const body = el('div', { className: 'times' }, el('div', {}, 'Began', el('span', {}, day, ' ', time)), hint)
+  body.oninput = check
+  body.onkeydown = e => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (check()) { $('dialog').close(); save() }
+  }
+  ask(`Tracking ${t.name || 'Untitled'}`, body, [['Cancel'], ['Save', save, true]])
+  check()
+  time.focus()
 }
 
 // What is being timed is in the outline, with the moments when it began and

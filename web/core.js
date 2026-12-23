@@ -130,6 +130,8 @@ export const timing = {
   openDay: day => T.create_OpenDay(num(day)),
   track: (id, wall) => T.create_Track(ident(id), num(wall)),
   pause: wall => T.create_Pause(num(wall)),
+  /** Lets the running entry begin at another minute. */
+  startAt: (from, wall) => T.create_StartAt(num(from), num(wall)),
   begin: (id, wall) => T.create_Begin(ident(id), num(wall)),
   finish: wall => T.create_Finish(num(wall)),
   interrupt: () => T.create_Break(),
@@ -297,6 +299,14 @@ export function panel(state, wall, now = Date.now()) {
     here: p.dtor_here, session: s && session(s), sessionList: itemOrNull(p.dtor_sessionList),
     task: itemOrNull(p.dtor_task), taskMs: p.dtor_taskMs.toNumber(), canStart: p.dtor_canStart,
     length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), minutes: p.dtor_minutes.toNumber(), allotted: p.dtor_allotted.toNumber(), allDone: p.dtor_allDone,
+  }
+}
+/** What it would mean to let the running entry begin at another minute. */
+export function planStart(state, from, wall) {
+  const p = clock.PlanStart(state.dtor_doc.dtor_items, num(from), num(wall)), c = option(p.dtor_clash)
+  return {
+    start: p.dtor_start.toNumber(), future: p.dtor_future, session: option(p.dtor_session)?.toNumber() ?? null,
+    clash: c && { name: fromDafny(c.dtor_name), start: c.dtor_start.toNumber(), end: c.dtor_end.toNumber() },
   }
 }
 export const sessions = (state, now = Date.now()) => Array.from(clock.Sessions(state, num(now)), session)
