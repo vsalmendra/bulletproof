@@ -53,6 +53,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
   let shown = stored // the same with what this page changed since then
   let out = null // the change between them, or null
   let head = 0 // the last change in `stored`
+  let own = 0 // the last one that did not come from Google Drive
   let flying = null // the change that is being stored now
   let flyingSteps = [] // and the steps of the undo history
   let changes = 0, versions = 0, size = 0 // since the last checkpoint, and in all
@@ -81,6 +82,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
   }
 
   const count = list => { for (const c of list) { changes++; versions += c.versions.length } }
+  const lastOwn = list => list.reduce((n, c) => c.drive ? n : Math.max(n, c.n), own)
   const readAll = list => log.join(list.map(c => log.read(c.versions)).filter(Boolean))
 
   // ----- Undo -----
@@ -199,6 +201,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     }
     stored = log.receive(stored, theirs)
     head = Math.max(head, ...list.map(c => c.n))
+    own = lastOwn(list)
     count(list)
     page.changed()
   }
@@ -237,7 +240,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
       if (!list.length) {
         kept = turn
         if (!change) return false
-        head++
+        own = ++head
         stored = log.receive(stored, change)
         count([{ versions: plain }])
         others?.postMessage(head)
@@ -324,6 +327,8 @@ export function makeJournal(page, name, { quiet = false } = {}) {
       return { upTo, versions: log.write(change) }
     }, 'readonly'),
     everything: () => inOne(async (all, points) => log.write(await everything(all, points)), 'readonly'),
+    /** The number of the last change that was made on this device. */
+    get own() { return own },
     /** Whether nothing was written yet. */
     blank: () => inOne(async (all, points) => {
       const live = log.write(await everything(all, points)).filter(v => !v.gone)
@@ -390,6 +395,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
 
       const [points, list] = await inOne(async (all, points) => [await result(points.getAll()), await result(all.getAll())], 'readonly')
       // The newest checkpoint that can be read, and what came after it.
+      own = lastOwn(list)
       const parts = [], bad = []
       while (points.length) {
         const p = points.pop(), whole = log.read(p.versions)

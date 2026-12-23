@@ -2,6 +2,13 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.4.0 (2026-12-23)
+
+- The cloud at the top shows if your outline is saved. A green check mark means that everything you wrote is in Google Drive. Three dots mean that new changes are still waiting to be saved there.
+- An exclamation mark means that something needs your attention, and a crossed-out cloud that there is no connection. Point at the cloud to read more.
+- A dot before the name of the outline tells you that another outline has changes waiting.
+- Nothing changes in how your outlines are stored.
+
 ## 0.3.0 (2026-12-23)
 
 - "Clear all data" in the menu removes everything from your browser. You choose if your outlines stay in Google Drive or go to its trash too.

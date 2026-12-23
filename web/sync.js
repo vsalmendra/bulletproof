@@ -21,8 +21,8 @@ const KEEP = 30 * DAY // how long files stay that a checkpoint has made unnecess
 
 const keyOf = id => `${baseOf(id)}.sync`
 /** What all tabs know about an outline: `state`, `message`, `waiting`, which
-    tells whether there are changes that are not on Google Drive, and `at`, the
-    time when everything was there. */
+    tells whether there are changes that are not on Google Drive, `at`, the time
+    when everything was there, and `up`, the last change here that is there. */
 export const statusOf = id => { try { return JSON.parse(localStorage.getItem(keyOf(id))) ?? {} } catch { return {} } }
 
 /** The work for one outline. `data` is the part of its journal about Google
@@ -33,7 +33,6 @@ function makeWork(id, data, flush, share) {
   const token = () => tokens.of(entry().account)
   const drive = makeDrive(token)
   let looked = 0 // when all files were listed
-  let news = 0 // counts what was stored here
 
   const parse = f => {
     const m = /^(change|checkpoint) (\d+)\.json$/.exec(f.name)
@@ -75,6 +74,7 @@ function makeWork(id, data, flush, share) {
     const state = await data.state()
     if (state?.folder !== e.folder) {
       looked = 0
+      share({ up: null, waiting: true })
       await data.set({ on: true, folder: e.folder, n: 0, next: about.appProperties.first, up: null, checkpoint: 0, versions: 0 })
     } else if (!state.on) await data.sent({ on: true })
   }
@@ -139,12 +139,13 @@ function makeWork(id, data, flush, share) {
     }
   }
 
+  /** Writes what is new here. Gives the last change that is there then. */
   async function push() {
     for (;;) {
       const state = await data.state(), { upTo, versions } = await data.unsent()
       if (!versions.length) {
         if (state.up !== upTo) await data.sent({ up: upTo })
-        return
+        return upTo
       }
       const n = state.n + 1, next = await drive.newName(), key = await drive.newName()
       try {
@@ -186,13 +187,12 @@ function makeWork(id, data, flush, share) {
     const files = Date.now() - looked > DAY ? await look() : []
     await recheck()
     await pull()
-    const before = news
-    await push()
-    share({ state: 'saved', at: Date.now(), message: '', ...news === before ? { waiting: false } : {} })
+    const up = await push()
+    share({ state: 'saved', at: Date.now(), message: '', up, waiting: data.own > up })
     await tidy(files)
   }
 
-  return { entry, token, drive, round, lookAgain() { looked = 0 }, stored() { news++ } }
+  return { entry, token, drive, round, lookAgain() { looked = 0 } }
 }
 
 /** Keeps the outline of this tab and Google Drive in agreement. `changed()` is
@@ -230,22 +230,34 @@ export function makeSync(data, flush, changed) {
     })
     return running
   }
+  // This compares numbers, because another tab may note that all is saved at the
+  // moment when something is stored here.
+  const waits = () => shared.waiting || data.own > (shared.up ?? -1)
+  /** Finds out if something waits from before the page was opened. */
+  async function count() {
+    if (!on()) return
+    const { upTo, versions } = await data.unsent()
+    if (versions.length) share({ waiting: true })
+    else share({ up: Math.max(upTo, shared.up ?? 0), waiting: data.own > Math.max(upTo, shared.up ?? 0) })
+  }
+  const counted = count().catch(console.error)
+
   function soon() {
-    work.stored()
-    if (on() && !shared.waiting) share({ waiting: true })
-    if (on() && token() && !timer) timer = setTimeout(sync, SOON)
+    if (!on() || !waits()) return
+    if (!shared.waiting) share({ waiting: true })
+    if (token() && !timer) timer = setTimeout(sync, SOON)
   }
 
   others?.addEventListener('message', () => { if (leader) sync() })
   let had = token()
   addEventListener('storage', e => {
     if (e.key === KEY) shared = statusOf(id)
-    else if (e.key !== tokens.key) return
+    else if (e.key !== tokens.key) return e.key?.endsWith('.sync') ? changed() : undefined
     changed()
     if (leader && token() && !had) sync()
     had = token()
   })
-  const poll = () => { if (on() && !document.hidden && token()) sync().then(() => catchUp(id)).catch(console.error) }
+  const poll = () => { if (on() && !document.hidden && token()) sync().then(() => catchUp(id)).then(changed).catch(console.error) }
   setInterval(() => {
     if (had && !token()) changed()
     had = token()
@@ -256,7 +268,7 @@ export function makeSync(data, flush, changed) {
 
   // The first time that this page read what is there, or could not.
   const started = new Promise(yes => {
-    const begin = () => { leader = true; sync().then(yes) }
+    const begin = () => { leader = true; counted.then(sync).then(yes) }
     if (!on() || !token()) yes()
     if (!navigator.locks) return begin()
     navigator.locks.request(KEY, { ifAvailable: true }, lock => {
@@ -283,7 +295,7 @@ export function makeSync(data, flush, changed) {
     /** `on` tells whether the outline has a place on Google Drive. */
     get status() {
       const { state } = shared
-      return { ...shared, on: on(), account: entry().account, state: on() && !token() && state !== 'gone' ? 'sign-in' : state }
+      return { ...shared, on: on(), waiting: waits(), account: entry().account, state: on() && !token() && state !== 'gone' ? 'sign-in' : state }
     },
     /** Whether there is a recent copy on Google Drive. */
     get recent() { return on() && Date.now() - (shared.at ?? 0) < DAY },
