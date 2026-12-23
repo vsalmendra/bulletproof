@@ -5,6 +5,7 @@ import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
 import { findOutlines, makeSync, newOutline, statusOf, trashOutline } from './sync.js'
+import { accounts, clearBrowser, collect, foldersIn, trashAll, zip } from './clear.js'
 import { forget, outlines } from './outlines.js'
 import { getAccess, tokens } from './google.js'
 import { makePane } from './pane.js'
@@ -981,9 +982,11 @@ $('more').onclick = () => {
     ...store.choices.map(([label, value]) => el('option', { textContent: label, value, selected: value === store.backup.every })))
   openMenu($('more'), [
     { label: 'Download backup', act: download },
+    ...outlines.all.length > 1 ? [{ label: 'Download all outlines', act: () => downloadAll().catch(failed) }] : [],
     ...on ? [{ label: 'Restore from backup…', act: () => $('file').click() }] : [],
     el('label', {}, 'Offer a backup', every),
     { label: on ? 'Google Drive…' : 'Connect Google Drive', act: on ? showDrive : connectDrive },
+    { label: 'Clear all data…', act: startClear },
     '-',
     ...on ? [{ label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
     { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
@@ -1035,16 +1038,15 @@ function showReleases() {
 
 // ----- Backup and restore -----
 
-function saveFile(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/x-opml' }))
+function saveFile(name, data) {
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'text/x-opml' }))
   el('a', { href: url, download: name }).click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
 
+const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') }
 function download() {
-  const d = new Date()
-  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-')
-  saveFile(`bulletproof-${day}.opml`, core.save(state))
+  saveFile(`bulletproof-${today()}.opml`, core.save(state))
   store.backedUp()
   offerBackup()
 }
@@ -1087,7 +1089,9 @@ function connectDrive() {
     notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', () => {}]])
   })
 }
+let clearing = false // the page is about to be loaded again
 function showDriveState() {
+  if (clearing) return
   if (!outlines.current) return location.reload() // another tab deleted it
   const { on, state, message, at } = drive.status, button = $('drive')
   nameButton.textContent = outlines.current.name
@@ -1240,6 +1244,7 @@ function deleteHere() {
     [['Cancel', showDriveState, true], ['Download it', () => { download(); showDriveState() }], ['Delete', () => removeHere().catch(failed)]])
 }
 async function removeHere() {
+  clearing = true
   await forget(outlines.mine)
   const next = outlines.all[0]
   if (next) outlines.open(next.id)
@@ -1247,6 +1252,83 @@ async function removeHere() {
 }
 
 outlines.onChange(showDriveState)
+
+// ----- All data -----
+
+/** Asks Google for access to each account of the list that has none, and calls
+    `done` then. Every window of Google needs a click of its own. */
+function withAccess(list, why, done) {
+  const account = list.find(a => !tokens.of(a))
+  if (!account) return done().catch(failed)
+  ask('Google has to approve this', el('p', { textContent: `${why} For that, the app needs access to the Google Drive of ${account}.` }), [['Cancel'], ['Continue', async () => {
+    try {
+      const got = await getAccess(account)
+      if (got !== account) throw Object.assign(new Error(`You chose ${got} and not ${account}. Nothing was changed.`), { kind: 'account' })
+      withAccess(list, why, done)
+    } catch (e) { failed(e) }
+  }, true]])
+}
+
+const quoted = list => list.map(e => `“${e.name}”`).join(', ')
+/** Downloads every outline: one as it is, and several in a zip file. Gives
+    whether all were there. */
+async function downloadAll() {
+  await store.flush()
+  const { files, missing } = await collect(() => state)
+  if (files.length === 1) saveFile(files[0].name, files[0].text)
+  else if (files.length) saveFile(`bulletproof-${today()}.zip`, zip(files))
+  if (outlines.current) store.backedUp()
+  if (!missing.length) return true
+  const list = [...new Set(missing.map(e => e.account))].filter(a => !tokens.of(a))
+  if (list.length) withAccess(list, `${quoted(missing)} ${missing.length > 1 ? 'are' : 'is'} not in this browser yet, so the download is not complete.`, downloadAll)
+  else failed(Object.assign(new Error(`${quoted(missing)} could not be read from Google Drive, so the download is not complete.`), { kind: 'other' }))
+  return false
+}
+
+async function startClear() {
+  await store.flush()
+  if (statusOf(outlines.mine).waiting && drive.status.state !== 'sign-in') await Promise.race([drive.sync(), new Promise(yes => setTimeout(yes, 3000))])
+  askClear()
+}
+function askClear(drive = false, saved = false) {
+  const all = outlines.all, only = all.filter(e => e.folder ? statusOf(e.id).waiting || statusOf(e.id).state === 'gone' || e.make : e.id !== outlines.mine || !blank())
+  const option = (value, label, text) => el('label', { className: 'option' }, el('input', { type: 'radio', name: 'where', value, checked: drive === (value === 'drive') }),
+    el('span', {}, el('strong', { textContent: label }), el('span', { textContent: text })))
+  const here = option('here', 'Only in this browser', all.some(e => e.folder)
+    ? 'Your outlines stay in Google Drive, and are here again when you connect.' : 'There is no copy anywhere else.')
+  const both = option('drive', 'In this browser and in Google Drive', 'The folders of all your outlines go to the trash of Google Drive, where you can restore them for 30 days. Other devices ask before they delete their copy.')
+  const isDrive = () => both.querySelector('input').checked
+  ask('Clear all data', el('div', {},
+    el('p', { textContent: `This removes your ${all.length > 1 ? `${all.length} outlines` : 'outline'}, settings and undo history from this browser.` }),
+    here, accounts().length > 0 && both,
+    only.length > 0 && !saved && el('p', { className: 'warning', textContent: `Not all of ${quoted(only)} is on Google Drive. Download everything first, or those changes are lost.` }),
+    saved && el('p', { textContent: 'Your outlines were downloaded. Check that you have the file before you go on.' })),
+  [['Cancel', null, true],
+    ['Download everything', () => downloadAll().then(all => { if (all) askClear(isDrive(), true) }).catch(failed)],
+    ['Clear', () => isDrive() ? withAccess(accounts(), 'Your outlines are deleted from Google Drive too.', confirmTrash) : confirmHere(saved ? [] : only)]])
+}
+
+function confirmHere(only) {
+  ask('Clear this browser?', el('p', { textContent: only.length ? `Changes in ${quoted(only)} are nowhere else and are lost for good.` : 'This cannot be undone.' }),
+    [['Cancel', null, true], ['Clear this browser', () => clearHere().catch(failed)]])
+}
+async function confirmTrash() {
+  const folders = await foldersIn(accounts())
+  ask('Delete everything?', el('div', {},
+    folders.length ? el('p', { textContent: 'These folders go to the trash of Google Drive, and everything in this browser is deleted for good:' }) : el('p', { textContent: 'There are no outlines in Google Drive. Everything in this browser is deleted for good.' }),
+    el('ul', {}, ...folders.map(f => el('li', { textContent: `${f.name} (${f.account})` })))),
+  [['Cancel', null, true], ['Delete everything', async () => {
+    try { await trashAll(folders) } catch (e) {
+      return failed(Object.assign(new Error(`${e.message} Not all folders are in the trash, and this browser still has everything.`), { kind: e.kind }))
+    }
+    await clearHere().catch(failed)
+  }]])
+}
+async function clearHere() {
+  clearing = true
+  await clearBrowser()
+  location.replace(location.pathname)
+}
 
 // ----- Reminders -----
 

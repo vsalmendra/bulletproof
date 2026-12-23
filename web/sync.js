@@ -319,22 +319,29 @@ export function makeSync(data, flush, changed) {
 // ----- Outlines that no tab shows -----
 
 /** Opens an outline without showing it, and calls `f(work, items)`, where
-    `items()` gives what is in it. Does nothing if a tab has it open. */
-async function inBackground(id, f) {
-  const go = async lock => {
-    if (!lock) return false
-    let items = null
-    const journal = makeJournal({
-      changes: () => [], quiet: async () => {}, seen: () => false, changed: () => {}, show: now => { items = now },
-    }, baseOf(id), { quiet: true })
-    try {
-      items = (await journal.open(() => core.fresh().dtor_doc.dtor_items)).items
-      const share = more => { if (outlines.find(id)) localStorage.setItem(keyOf(id), JSON.stringify({ ...statusOf(id), ...more })) }
-      await f(makeWork(id, journal.drive, async () => {}, share), () => items)
-    } finally { journal.close() }
-    return true
-  }
-  return navigator.locks ? navigator.locks.request(keyOf(id), { ifAvailable: true }, go) : false
+    `items()` gives what is in it. */
+async function quietly(id, f) {
+  let items = null
+  const journal = makeJournal({
+    changes: () => [], quiet: async () => {}, seen: () => false, changed: () => {}, show: now => { items = now },
+  }, baseOf(id), { quiet: true })
+  try {
+    items = (await journal.open(() => core.fresh().dtor_doc.dtor_items)).items
+    const share = more => { if (outlines.find(id)) localStorage.setItem(keyOf(id), JSON.stringify({ ...statusOf(id), ...more })) }
+    return await f(makeWork(id, journal.drive, async () => {}, share), () => items)
+  } finally { journal.close() }
+}
+/** The same for talking to Google. A tab that has the outline open does that by
+    itself, and then this does nothing. */
+const inBackground = (id, f) => navigator.locks
+  ? navigator.locks.request(keyOf(id), { ifAvailable: true }, lock => lock ? quietly(id, f) : undefined) : Promise.resolve()
+
+/** What is in an outline, with what is new on Google Drive if there is an
+    approval. Null if this browser never got it and cannot get it now. */
+export async function readOutline(id) {
+  if (tokens.of(outlines.find(id).account)) await inBackground(id, work => work.round()).catch(e => { if (!e.kind) throw e })
+  const { folder, make } = outlines.find(id), state = await quietly(id, async (_, items) => core.fromItems(items()))
+  return folder && !make && !statusOf(id).at && core.isBlank(state) ? null : state
 }
 
 let catching = false

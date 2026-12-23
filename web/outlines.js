@@ -62,6 +62,11 @@ export const outlines = {
   },
 
   change(id, more) { write(list().map(e => e.id === id ? { ...e, ...more } : e)) },
+  key: LIST,
+  /** The names of all databases. */
+  names: () => list().map(e => baseOf(e.id)),
+  /** Forgets all outlines. A page that is loaded then starts a new one. */
+  empty() { write([]) },
   add(e) { write([...list(), e]) },
   remove(id) { write(list().filter(e => e.id !== id)) },
   /** Makes this the outline to show when the page is loaded. */
