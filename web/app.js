@@ -4,7 +4,9 @@
 import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
-import { makeSync } from './sync.js'
+import { findOutlines, makeSync, newOutline, statusOf, trashOutline } from './sync.js'
+import { forget, outlines } from './outlines.js'
+import { getAccess, tokens } from './google.js'
 import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
@@ -22,16 +24,21 @@ const { version } = releases[0]
 // ----- State -----
 
 let state = await store.open()
+/** What the browser's history has for each step: where it was, in which outline. */
+const spot = zoom => ({ zoom, outline: outlines.mine })
 store.begin(() => state)
 let shown = null // the last view that was drawn
+const nameButton = el('button', { type: 'button', className: 'which', title: 'Outlines', onclick: () => $('menu').hidden ? showOutlines() : closeMenu() })
+nameButton.setAttribute('aria-haspopup', 'menu')
 const rows = new Map() // key of a row, see core.js -> its element
 
 /** Runs a command, then draws the result and places the cursor. */
 function run(c, { focus = true, zoomed = false } = {}) {
+  if (!drive.status.on) return // it has to be connected first
   const before = core.zoomOf(state)
   state = core.step(state, c)
   const after = core.zoomOf(state)
-  if (after !== before && !zoomed) history.pushState({ zoom: after }, '')
+  if (after !== before && !zoomed) history.pushState(spot(after), '')
   draw()
   if (after !== before) { scrollTo(0, 0); calendar.arrived(); pane.arrived() }
   if (focus) placeCursor()
@@ -41,6 +48,7 @@ function run(c, { focus = true, zoomed = false } = {}) {
 /** Undo and redo. The log has the steps from before the page was opened, or
     before something else changed the outline. */
 function turn(c, name, here) {
+  if (!drive.status.on) return
   if (here) return run(c)
   const id = store[name]()
   if (id !== null) run(cmd.setCursor({ id, field: 'text', pos: 1e9 }))
@@ -185,7 +193,7 @@ function draw() {
 
   const crumbs = [el('button', { type: 'button', className: 'home', textContent: 'Home', onclick: () => zoom(null) }),
     el('button', { type: 'button', className: 'version', textContent: version, title: 'Release notes',
-      ariaLabel: `Version ${version}, release notes`, onclick: showReleases })]
+      ariaLabel: `Version ${version}, release notes`, onclick: showReleases }), nameButton]
   for (const c of v.title ? v.crumbs : []) {
     crumbs.push(el('span', { className: 'sep', textContent: '›' }),
       el('button', { type: 'button', textContent: fromDafny(c.text) || 'Untitled', onclick: () => zoom(c.id) }))
@@ -418,7 +426,7 @@ function zoom(id, focus = false) {
   run(cmd.zoomTo(id), { focus })
 }
 
-addEventListener('popstate', e => run(cmd.zoomTo(e.state?.zoom ?? null), { zoomed: true, focus: false }))
+addEventListener('popstate', e => run(cmd.zoomTo(e.state?.outline === outlines.mine ? e.state.zoom : null), { zoomed: true, focus: false }))
 
 /** Whether the caret is on the first or last line of a text that wraps. */
 function onEdgeLine(p, down) {
@@ -916,6 +924,8 @@ function openMenu(anchor, entries) {
     if (x instanceof Node) return x
     const b = el(x.href ? 'a' : 'button', x.href ? { href: x.href, target: '_blank', rel: 'noopener' } : { type: 'button' }, x.label)
     b.setAttribute('role', 'menuitem')
+    if (x.checked !== undefined) b.classList.toggle('checked', x.checked)
+    if (x.checked) b.setAttribute('aria-current', 'true')
     if (x.keys) b.append(el('kbd', { textContent: x.keys }))
     b.onclick = () => { closeMenu(); x.act?.() }
     return b
@@ -966,18 +976,19 @@ function rowMenu(id, anchor) {
 
 $('more').onclick = () => {
   if (!$('menu').hidden) return closeMenu()
+  const { on } = drive.status
   const every = el('select', { onchange: () => store.setEvery(Number(every.value)) },
     ...store.choices.map(([label, value]) => el('option', { textContent: label, value, selected: value === store.backup.every })))
   openMenu($('more'), [
     { label: 'Download backup', act: download },
-    { label: 'Restore from backup…', act: () => $('file').click() },
+    ...on ? [{ label: 'Restore from backup…', act: () => $('file').click() }] : [],
     el('label', {}, 'Offer a backup', every),
-    { label: 'Save to Google Drive…', act: showDrive },
+    { label: on ? 'Google Drive…' : 'Connect Google Drive', act: on ? showDrive : connectDrive },
     '-',
-    { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
+    ...on ? [{ label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
     { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo },
-    '-',
+    '-'] : [],
     { label: 'Keyboard shortcuts', keys: keys('Ctrl+/', '⌘/'), act: showHelp },
     { label: 'Release notes', act: showReleases },
     ...canInstall() ? [{ label: 'Install as an app…', act: install }] : [],
@@ -1068,51 +1079,181 @@ function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 const drive = makeSync(store.drive, () => store.flush(), showDriveState)
 store.onStored = drive.soon
 
+const blank = () => core.isBlank(state)
+
 function connectDrive() {
-  drive.connect().catch(e => {
+  drive.connect().then(() => clearNotice('drive'), e => {
     if (!e.kind) console.error(e)
     notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', () => {}]])
   })
 }
 function showDriveState() {
+  if (!outlines.current) return location.reload() // another tab deleted it
   const { on, state, message, at } = drive.status, button = $('drive')
+  nameButton.textContent = outlines.current.name
   button.hidden = !on
+  showGate(!on)
   if (!on) return
-  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved' }[state] ?? ''
+  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved', gone: 'Deleted' }[state] ?? ''
   $('drivetext').textContent = text
-  button.classList.toggle('warn', state === 'sign-in' || state === 'problem')
+  button.classList.toggle('warn', ['sign-in', 'problem', 'gone'].includes(state))
   button.title = state === 'saved' ? `Saved to Google Drive at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
     : state === 'sign-in' ? 'Google Drive needs your approval again. Your changes are saved in this browser until then.'
-    : state === 'busy' ? 'Saving to Google Drive…' : `Google Drive: ${message}`
+    : state === 'busy' ? 'Saving to Google Drive…' : message ? `Google Drive: ${message}` : 'Google Drive'
   button.setAttribute('aria-label', button.title)
+  if (state === 'gone') {
+    notice('gone', `The folder of “${outlines.current.name}” was deleted from Google Drive. What is here is the copy in this browser, and changes are not saved to Google Drive.`,
+      [['Save it to Google Drive again', () => drive.saveAgain().catch(failed)], ['Download it', () => { download(); showDriveState() }], ['Delete it here too', deleteHere]])
+  } else clearNotice('gone')
+  if (state === 'sign-in' && !at && !outlines.current.make && blank()) {
+    notice('empty', 'This outline has not been read from Google Drive yet.', [['Reconnect', connectDrive]])
+  } else clearNotice('empty')
   if (state === 'saved') { clearNotice('drive'); offerBackup() }
 }
 $('drive').onclick = () => drive.status.state === 'sign-in' ? connectDrive() : showDrive()
 
-async function showDrive() {
-  const { on, account, state } = drive.status
-  if (!on) {
-    return ask('Save to Google Drive', el('div', {},
-      el('p', { textContent: 'Your outline is saved to a folder called “Bulletproof” in your Google Drive, and still in this browser. Connect your other devices too, and changes on all of them are put together.' }),
-      el('p', { textContent: 'The app can only see the files that it makes itself. There is no server in between.' }),
-      el('p', { textContent: 'Google gives access for an hour at a time. After that, click “Reconnect” at the top. Until you do, changes are saved in this browser.' })),
-    [['Cancel'], ['Connect', connectDrive, true]])
-  }
-  const url = await drive.folder
+/** Before an outline has a place on Google Drive, it can be read and
+    downloaded, and not changed. */
+let gated = false
+function showGate(on) {
+  if (gated === on) return
+  gated = on
+  const gate = $('gate')
+  gate.hidden = !on
+  for (const id of ['title', 'outline', 'add', 'searchbox', 'days', 'clock', 'completed', 'touchbar']) $(id).inert = on
+  document.body.classList.toggle('gated', on)
+  document.body.classList.toggle('blank', on && blank())
+  if (!on) { gate.replaceChildren(); return startWriting() }
+  gate.replaceChildren(
+    el('h1', { textContent: blank() ? 'Welcome to Bulletproof' : 'Connect your Google Drive' }),
+    el('p', { textContent: 'Your outlines are saved in your own Google Drive, each in a folder of its own. A copy stays in this browser, so you can go on without a connection.' }),
+    ...blank() ? [] : [el('p', { textContent: 'The outline below is safe in this browser. Connect to go on writing, and it is saved to your Drive too.' })],
+    el('p', { textContent: 'The app can only see the files that it makes itself, and there is no server in between. Google gives access for an hour at a time. After that, click “Reconnect” when you want to save there again.' }),
+    el('div', { className: 'actions' },
+      el('button', { type: 'button', className: 'main', textContent: 'Connect Google Drive', onclick: connectDrive }),
+      ...blank() ? [] : [el('button', { type: 'button', textContent: 'Download it', onclick: download })]),
+    el('p', { className: 'links' }, el('a', { href: 'about.html', textContent: 'About Bulletproof' }), el('a', { href: 'privacy.html', textContent: 'Privacy policy' })))
+}
+
+function showDrive() {
+  const { account, state } = drive.status, url = drive.folder
   ask('Google Drive', el('div', {},
-    el('p', { textContent: `${$('drive').title}${account ? ` (${account})` : ''}.` }),
+    el('p', { textContent: `${$('drive').title.replace(/\.$/, '')}${account ? ` (${account})` : ''}.` }),
     url && el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Open the folder' })),
     el('p', { textContent: 'Do not change the files there. Those that are no longer needed are removed after 30 days.' })),
-  [['Stop saving there', () => drive.stop()], state === 'sign-in' ? ['Reconnect', connectDrive] : ['Save now', () => drive.sync()], ['Close', null, true]])
+  [state === 'sign-in' ? ['Reconnect', connectDrive] : ['Save now', () => drive.sync()], ['Close', null, true]])
 }
+
+// ----- Outlines -----
+
+const failed = e => {
+  if (!e.kind) console.error(e)
+  notice('drive', e.message, [['Close', () => {}]])
+}
+
+/** Shows another outline. */
+async function openOutline(id) {
+  if (id === outlines.mine) return
+  syncCursor()
+  // What is not on Google Drive in time is sent later, from any outline.
+  await leave()
+  if (statusOf(outlines.mine).waiting) await Promise.race([drive.sync(), new Promise(yes => setTimeout(yes, 3000))])
+  if (outlines.current && !store.safe) return ask('This outline is not saved', el('p', { textContent: 'The browser could not store your last changes. Download the outline before you open another one.' }), [['Download it', download], ['Close', null, true]])
+  outlines.open(id)
+  location.reload()
+}
+
+function showOutlines() {
+  const all = outlines.all, on = drive.status.on, several = new Set(all.map(e => e.account)).size > 1
+  openMenu(nameButton, [
+    ...all.map(e => {
+      const more = [several && e.account, statusOf(e.id).waiting && e.id !== outlines.mine && 'not on Google Drive yet'].filter(Boolean).join(', ')
+      return { label: e.name, keys: more, checked: e.id === outlines.mine, act: () => openOutline(e.id) }
+    }),
+    ...on ? ['-',
+      { label: 'New outline…', act: askNew },
+      { label: 'Rename…', act: askRename },
+      ...all.length > 1 ? [{ label: 'Delete…', act: askDelete }] : [],
+      '-',
+      { label: 'Add outlines of another account…', act: () => addAccount().catch(failed) }] : [],
+  ])
+  // Other devices may have made more.
+  const known = JSON.stringify(all), accounts = [...new Set(all.map(e => e.account))].filter(a => tokens.of(a))
+  Promise.all(accounts.map(findOutlines)).then(() => {
+    if (menuFrom === nameButton && JSON.stringify(outlines.all) !== known) showOutlines()
+    showDriveState()
+  }, () => {})
+}
+
+const field = (label, input) => el('label', { className: 'field' }, el('span', { textContent: label }), input)
+/** The first of the buttons that the user can press with Enter in `input`. */
+const withEnter = input => { input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); $('dialog').querySelector('.main').click() } }; return input }
+
+function askNew() {
+  const accounts = [...new Set(outlines.all.map(e => e.account).filter(Boolean))]
+  const name = withEnter(el('input', { type: 'text', maxLength: 100, placeholder: 'Work' }))
+  const where = el('select', {}, ...accounts.map(a => el('option', { textContent: a, value: a, selected: a === outlines.current.account })),
+    el('option', { textContent: 'Another account…', value: '' }))
+  ask('New outline', el('div', {}, field('Name', name), field('Google account', where)),
+    [['Cancel'], ['Create', () => createOutline(name.value.trim() || 'New outline', where.value).catch(failed), true]])
+  name.focus()
+}
+async function createOutline(name, wanted) {
+  const account = tokens.of(wanted) ? wanted : await getAccess(wanted)
+  if (wanted && account !== wanted) throw Object.assign(new Error(`You chose ${account} and not ${wanted}, so nothing was created.`), { kind: 'account' })
+  await findOutlines(account)
+  await openOutline(await newOutline(name, account))
+}
+async function addAccount() {
+  const account = await getAccess(''), known = new Set(outlines.all.map(e => e.id)), n = await findOutlines(account)
+  const added = outlines.all.filter(e => !known.has(e.id))
+  if (added.length) return showOutlines()
+  ask(n ? 'Nothing new' : 'No outlines yet', el('p', { textContent: n ? `All outlines of ${account} are in the list already.` : `There are no outlines in the Google Drive of ${account}.` }),
+    n ? [['Close', null, true]] : [['Close'], ['New outline', () => createOutline('New outline', account).catch(failed), true]])
+}
+
+function askRename() {
+  const name = withEnter(el('input', { type: 'text', maxLength: 100, value: outlines.current.name }))
+  ask('Rename this outline', el('div', {}, field('Name', name), el('p', { textContent: 'Its folder on Google Drive gets the new name too.' })),
+    [['Cancel'], ['Rename', () => {
+      if (!name.value.trim()) return
+      outlines.change(outlines.mine, { name: name.value.trim(), renamed: true })
+      showDriveState()
+      drive.sync()
+    }, true]])
+  name.select()
+}
+
+function askDelete() {
+  const { name, account } = outlines.current
+  ask(`Delete “${name}”?`, el('p', { textContent: `Its folder goes to the trash in the Google Drive of ${account}, where you can restore it for 30 days. The copy in this browser is deleted for good. Other devices ask before they delete theirs.` }),
+    [['Cancel', null, true], ['Download it', download], ['Delete', () => deleteOutline().catch(failed)]])
+}
+async function deleteOutline() {
+  const { account } = outlines.current
+  if (!tokens.of(account) && await getAccess(account) !== account) throw Object.assign(new Error(`This outline is in the Google Drive of ${account}. Nothing was deleted.`), { kind: 'account' })
+  await trashOutline(outlines.mine)
+  await removeHere()
+}
+function deleteHere() {
+  ask(`Delete the copy of “${outlines.current.name}”?`, el('p', { textContent: 'It is not on Google Drive, so this cannot be undone. Download it first if you want to keep it.' }),
+    [['Cancel', showDriveState, true], ['Download it', () => { download(); showDriveState() }], ['Delete', () => removeHere().catch(failed)]])
+}
+async function removeHere() {
+  await forget(outlines.mine)
+  const next = outlines.all[0]
+  if (next) outlines.open(next.id)
+  location.reload()
+}
+
+outlines.onChange(showDriveState)
 
 // ----- Reminders -----
 
 function offerBackup() {
-  if (drive.recent || !store.backupDue()) return clearNotice('backup')
-  notice('backup', store.backup.last
-    ? `Your last backup is from ${new Date(store.backup.last).toLocaleDateString()}. Your outline is only stored in this browser.`
-    : 'Your outline is only stored in this browser. Download a backup to keep it safe.',
+  if (gated || drive.recent || !store.backupDue()) return clearNotice('backup')
+  const { at } = drive.status
+  notice('backup', `${at ? `This outline was last saved to Google Drive on ${new Date(at).toLocaleDateString()}` : 'This outline is not saved on Google Drive yet'}. Newer changes are only in this browser.`,
   [['Download backup', download], ['Later', () => { store.decline(); offerBackup() }]])
 }
 setInterval(offerBackup, 60000)
@@ -1144,7 +1285,7 @@ store.onOther = (other, again) => {
   state = next
   for (const row of rows.values()) row.remove()
   rows.clear()
-  history.replaceState({ zoom: core.zoomOf(state) }, '')
+  history.replaceState(spot(core.zoomOf(state)), '')
   draw()
   if (focused) placeCursor()
 }
@@ -1357,19 +1498,24 @@ function goBack(place) {
 
 // ----- Start -----
 
+/** Puts the cursor in an outline that has nothing in it yet. */
+function startWriting() {
+  if (!matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
+    run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
+  }
+}
+
 draw()
 const before = placeBefore()
 if (before) goBack(before)
 setInterval(beat, 1000)
-history.replaceState({ zoom: core.zoomOf(state) }, '')
+history.replaceState(spot(core.zoomOf(state)), '')
 if (store.damaged !== null) {
   notice('damaged', 'The saved outline could not be read, at least not all of it. The damaged data has been kept.',
     [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])
 }
 offerBackup()
-if (!before && !matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
-  run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
-}
+if (!before) startWriting()
 
 showDriveState()
 // Another device may have gone on with the session.

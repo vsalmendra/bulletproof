@@ -1,5 +1,5 @@
 // Saving to Google Drive, with a Drive that only exists here.
-import { test, expect, entries, wait } from './page.js'
+import { test, expect, wait } from './page.js'
 import { makeDrive } from './drive.js'
 
 const row = (page, text) => page.locator('#outline .text').getByText(text, { exact: true })
@@ -22,10 +22,24 @@ async function type(page, at, more) {
   await page.keyboard.type(more)
 }
 async function connect(page, timeout = 5000) {
-  await page.locator('#more').click()
-  await page.getByRole('menuitem', { name: 'Save to Google Drive…' }).click()
-  await page.getByRole('button', { name: 'Connect' }).click()
+  await page.getByRole('button', { name: 'Connect Google Drive' }).click()
   await expect(page.locator('#drive')).toHaveAttribute('title', /^Saved to Google Drive/, { timeout })
+}
+
+/** Makes the outline that a version without Google Drive left in the browser. */
+async function had(page, ...lines) {
+  await page.evaluate(() => {
+    localStorage.setItem('bulletproof.outlines', JSON.stringify([{ id: '', name: 'My outline', account: 'x', folder: 'x', main: true }]))
+  })
+  await page.reload()
+  await write(page, ...lines)
+  await page.waitForTimeout(500)
+  await forgetList(page)
+}
+const forgetList = async page => {
+  await page.goto('/LICENSE.txt')
+  await page.evaluate(() => { for (const k of ['outlines', 'open', 'sync', 'tokens']) { localStorage.removeItem('bulletproof.' + k); sessionStorage.removeItem('bulletproof.' + k) } })
+  await page.goto('/')
 }
 
 let drive, devices
@@ -45,7 +59,7 @@ async function device(browser) {
 test('nothing goes to Google before connecting', async ({ browser }) => {
   const page = await device(browser), asked = []
   page.on('request', r => { if (!r.url().startsWith('http://localhost')) asked.push(r.url()) })
-  await write(page, 'a')
+  await had(page, 'a')
   await page.reload()
   await page.waitForTimeout(300)
   expect(asked).toEqual([])
@@ -54,7 +68,7 @@ test('nothing goes to Google before connecting', async ({ browser }) => {
 
 test('each change is a file, and another device gets them', async ({ browser }) => {
   const one = await device(browser)
-  await write(one, 'a', 'b')
+  await had(one, 'a', 'b')
   await connect(one)
   expect(await one.evaluate(() => [asked.scope, asked.login_hint])).toEqual(['https://www.googleapis.com/auth/drive.file', undefined])
   expect(names(drive)).toEqual(['change 1.json'])
@@ -79,7 +93,7 @@ test('each change is a file, and another device gets them', async ({ browser }) 
 
 test('two devices that write at the same time', async ({ browser }) => {
   const one = await device(browser)
-  await write(one, 'a', 'b', 'c')
+  await had(one, 'a', 'b', 'c')
   await connect(one)
   const two = await device(browser)
   await connect(two)
@@ -107,7 +121,7 @@ test('two devices that write at the same time', async ({ browser }) => {
 
 test('nothing is lost if Google accepts the same change twice', async ({ browser }) => {
   const one = await device(browser)
-  await write(one, 'a', 'b', 'c')
+  await had(one, 'a', 'b', 'c')
   await connect(one)
   const two = await device(browser)
   await connect(two)
@@ -139,7 +153,7 @@ test('nothing is lost if Google accepts the same change twice', async ({ browser
 
 test('undo takes back only what this device did', async ({ browser }) => {
   const one = await device(browser)
-  await write(one, 'a', 'b')
+  await had(one, 'a', 'b')
   await connect(one)
   const two = await device(browser)
   await connect(two)
@@ -156,24 +170,14 @@ test('undo takes back only what this device did', async ({ browser }) => {
   await expect.poll(async () => { await saveNow(two); return texts(two) }, { timeout: 15000 }).toEqual(['a', 'b2'])
 })
 
-test('two outlines are put together', async ({ browser }) => {
-  const one = await device(browser), two = await device(browser)
-  await write(one, 'a')
-  await connect(one)
-  await write(two, 'b')
-  await connect(two)
-  await expect.poll(async () => (await texts(two)).sort()).toEqual(['a', 'b'])
-  await saveNow(one)
-  await expect.poll(async () => (await texts(one)).sort()).toEqual(['a', 'b'])
-})
-
 test('when the approval ends, changes wait for the next one', async ({ browser }) => {
   const page = await device(browser)
-  await write(page, 'a')
+  await had(page, 'a')
   await connect(page)
   await page.evaluate(() => {
-    const s = JSON.parse(localStorage.getItem('bulletproof.drive'))
-    localStorage.setItem('bulletproof.drive', JSON.stringify({ ...s, token: 'ended' }))
+    const all = JSON.parse(localStorage.getItem('bulletproof.tokens'))
+    for (const t of Object.values(all)) t.token = 'ended'
+    localStorage.setItem('bulletproof.tokens', JSON.stringify(all))
   })
   await page.reload()
   await expect(page.locator('#drive')).toHaveText('Reconnect')
@@ -192,7 +196,7 @@ test('when the approval ends, changes wait for the next one', async ({ browser }
 
 test('an upload whose answer got lost is not repeated', async ({ browser }) => {
   const page = await device(browser)
-  await write(page, 'a')
+  await had(page, 'a')
   await connect(page)
   let lost = 0
   drive.broken = async (q, act, fail, route) => {
@@ -217,7 +221,7 @@ test('an upload whose answer got lost is not repeated', async ({ browser }) => {
 
 test('Google asks to slow down, and then says that it is full', async ({ browser }) => {
   const page = await device(browser)
-  await write(page, 'a')
+  await had(page, 'a')
   await connect(page)
   let busy = 0
   drive.broken = (q, act, fail) => busy++ ? 'go on' : fail(403, 'userRateLimitExceeded')
@@ -232,13 +236,13 @@ test('Google asks to slow down, and then says that it is full', async ({ browser
 test('checkpoints are written, and old files are removed', async ({ browser }) => {
   test.slow() // hundreds of files
   const one = await device(browser)
-  await write(one, 'a')
+  await had(one, 'a')
   await connect(one)
   // Many changes, as if another device had made them.
   const first = drive.byName('change 1.json'), folder = drive.folder.id, v = first.versions[0]
   let next = first.next
   for (let n = 2; n <= 600; n++) {
-    drive.files.set(next, { id: next, name: `change ${n}.json`, mimeType: 'application/json', parents: [folder], createdTime: new Date(Date.UTC(2026, 0, 2) + n).toISOString(),
+    drive.files.set(next, { id: next, name: `change ${n}.json`, mimeType: 'application/json', parents: [folder], owner: 'someone@example.com', createdTime: new Date(Date.UTC(2026, 0, 2) + n).toISOString(),
       content: { format: 1, n, next: 'x' + n, versions: [{ ...v, n: v.n + n, text: 'a' + n }] } })
     next = 'x' + n
   }
@@ -264,30 +268,301 @@ test('checkpoints are written, and old files are removed', async ({ browser }) =
 
 test('a large outline', async ({ browser }) => {
   const page = await device(browser)
+  await connect(page)
   await page.evaluate(() => {
     const d = new DataTransfer()
     d.setData('text/plain', Array.from({ length: 5000 }, (_, i) => `Item ${i} ${'x'.repeat(800)}`).join('\n'))
     document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true }))
   })
-  await expect.poll(async () => (await entries(page)).changes.length).toBeGreaterThan(0)
-  await connect(page, 20000)
-  expect(drive.byName('change 1.json').versions.filter(v => !v.gone).length).toBe(5000)
+  await expect.poll(() => drive.byName('change 2.json')?.versions.filter(v => !v.gone).length, { timeout: 20000 }).toBe(5000)
 })
 
-test('saving there can be stopped, and started again', async ({ browser }) => {
+// ----- Several outlines -----
+
+const menu = async (page, item) => {
+  await page.locator('#crumbs .which').click()
+  await page.getByRole('menuitem', { name: item }).click()
+}
+const listed = async page => {
+  await page.locator('#crumbs .which').click()
+  const all = await page.$$eval('#menu .checked, #menu button', b => b.map(x => x.textContent))
+  await page.keyboard.press('Escape')
+  return all.slice(0, all.indexOf('New outline…'))
+}
+const isOpen = (page, name) => expect(page.locator('#crumbs .which')).toHaveText(name)
+const isSaved = page => expect(page.locator('#drive')).toHaveAttribute('title', /^Saved to Google Drive/, { timeout: 10000 })
+async function create(page, name, account) {
+  await menu(page, 'New outline…')
+  await page.getByLabel('Name').fill(name)
+  if (account !== undefined) await page.getByLabel('Google account').selectOption(account)
+  await page.getByRole('button', { name: 'Create' }).click()
+  await isOpen(page, name)
+  await isSaved(page)
+}
+/** What was written in the files of a folder, without the order. */
+const written = (drive, folder) => [...new Set(drive.inside(folder).flatMap(f => f.content.versions).map(v => v.text).filter(Boolean))].sort()
+
+test('it has to be connected before anything can be written', async ({ browser }) => {
   const page = await device(browser)
-  await write(page, 'a')
+  await expect(page.locator('#gate h1')).toHaveText('Welcome to Bulletproof')
+  await page.keyboard.type('a')
+  await page.locator('#outline .text').click({ force: true, timeout: 1000 }).catch(() => {})
+  await page.keyboard.type('b')
+  await page.keyboard.press('Control+Z')
+  await shows(page, [''])
   await connect(page)
-  await page.locator('#drive').click()
-  await page.getByRole('button', { name: 'Stop saving there' }).click()
-  await expect(page.locator('#drive')).toBeHidden()
-  await type(page, 'a', 'b')
-  await page.waitForTimeout(5000)
-  expect(names(drive)).toEqual(['change 1.json'])
+  await expect(page.locator('#gate')).toBeHidden()
+  await write(page, 'c')
+  await shows(page, ['c'])
+  await expect.poll(() => written(drive, 'Bulletproof'), { timeout: 10000 }).toEqual(['c'])
+})
+
+test('an outline that was never connected can be read and downloaded', async ({ browser }) => {
+  const page = await device(browser)
+  await had(page, 'a', 'b')
+  await shows(page, ['a', 'b'])
+  const file = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Download it' }).click()
+  expect((await file).suggestedFilename()).toMatch(/opml$/)
+  await page.locator('#more').click()
+  await expect(page.getByRole('menuitem', { name: 'Restore from backup…' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'Download backup' })).toBeVisible()
+})
+
+test('each outline has its own folder, and another device finds them', async ({ browser }) => {
+  const one = await device(browser)
+  await connect(one)
+  await write(one, 'home')
+  await create(one, 'Work')
+  await shows(one, [''])
+  await write(one, 'job')
+  await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job'])
+  expect(written(drive, 'Bulletproof')).toEqual(['home'])
+  await one.reload()
+  await isOpen(one, 'Work')
+  await shows(one, ['job'])
+  await menu(one, 'My outline')
+  await isOpen(one, 'My outline')
+  await shows(one, ['home'])
+
+  const two = await device(browser)
+  await connect(two)
+  await shows(two, ['home'])
+  expect(await listed(two)).toEqual(['My outline', 'Work'])
+  await menu(two, 'Work')
+  await shows(two, ['job'])
+  await type(two, 'job', '!')
+  await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job', 'job!'])
+
+  await menu(two, 'Rename…')
+  await two.getByLabel('Name').fill('Office')
+  await two.keyboard.press('Enter')
+  await isOpen(two, 'Office')
+  await expect.poll(() => drive.folders.map(f => f.name)).toEqual(['Bulletproof', 'Bulletproof – Office'])
+  await one.reload()
+  await expect.poll(() => listed(one)).toEqual(['My outline', 'Office'])
+  // Undo and going back stay in the outline that is open.
+  await one.locator('#outline .handle').click()
+  await expect(one.locator('#title')).toBeVisible()
+  await menu(one, 'Office')
+  await shows(one, ['job!'])
+  await one.goBack()
+  await shows(one, ['job!'])
+  await isOpen(one, 'Office')
+})
+
+test('changes that wait are sent while another outline is open', async ({ browser }) => {
+  const page = await device(browser)
   await connect(page)
-  await expect.poll(() => names(drive)).toEqual(['change 1.json', 'change 2.json'])
-  // Someone deletes the folder: a new one gets everything.
-  drive.files.clear()
+  await create(page, 'Work')
+  drive.broken = (q, act, fail, route) => route.abort()
+  await write(page, 'job')
+  await menu(page, 'My outline')
+  await isOpen(page, 'My outline')
+  await page.locator('#crumbs .which').click()
+  await expect(page.locator('#menu button').nth(1)).toHaveText('Worknot on Google Drive yet')
+  await page.keyboard.press('Escape')
+  drive.broken = null
+  await page.evaluate(() => dispatchEvent(new Event('online')))
+  await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job'])
+  expect(written(drive, 'Bulletproof')).toEqual([])
+  await menu(page, 'Work')
+  await shows(page, ['job'])
+})
+
+test('an outline that was here before keeps to itself', async ({ browser }) => {
+  const one = await device(browser)
+  await had(one, 'a')
+  await connect(one)
+  const two = await device(browser)
+  await had(two, 'b')
+  await connect(two)
+  await isOpen(two, 'Outline from this browser')
+  await shows(two, ['b'])
+  expect(await listed(two)).toEqual(['Outline from this browser', 'My outline'])
+  expect(written(drive, 'Bulletproof')).toEqual(['a'])
+  expect(written(drive, 'Bulletproof – Outline from this browser')).toEqual(['b'])
+})
+
+test('outlines in two accounts never mix', async ({ browser }) => {
+  const page = await device(browser)
+  await connect(page)
+  await write(page, 'home')
+  await page.evaluate(() => { window.chosen = 'other@example.com' })
+  await create(page, 'Work', '')
+  await write(page, 'job')
+  await isSaved(page)
+  await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job'])
+  expect(drive.folders.map(f => [f.name, f.owner])).toEqual([['Bulletproof', 'someone@example.com'], ['Bulletproof – Work', 'other@example.com']])
+  expect(await listed(page)).toEqual(['My outlinesomeone@example.com', 'Workother@example.com'])
+
+  // The approval ends, and the user picks the wrong account.
+  await page.evaluate(() => localStorage.removeItem('bulletproof.tokens'))
   await page.reload()
-  await expect.poll(() => drive.byName('change 1.json')?.versions.map(v => v.text), { timeout: 10000 }).toEqual(['ab'])
+  await expect(page.locator('#drive')).toHaveText('Reconnect')
+  await type(page, 'job', '!')
+  await page.evaluate(() => { window.chosen = 'someone@example.com' })
+  await page.locator('#drive').click()
+  await expect(page.locator('.notice')).toContainText('this outline is saved in the Google Drive of other@example.com')
+  await expect(page.locator('#drive')).toHaveText('Reconnect')
+  await page.waitForTimeout(4500)
+  expect(written(drive, 'Bulletproof')).toEqual(['home'])
+  expect(written(drive, 'Bulletproof – Work')).toEqual(['job'])
+  await page.evaluate(() => { window.chosen = undefined })
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await isSaved(page)
+  await expect.poll(() => written(drive, 'Bulletproof – Work')).toEqual(['job', 'job!'])
+  // Every file is with its own folder's account.
+  for (const f of drive.all) expect(f.owner).toBe(drive.files.get(f.parents[0]).owner)
+
+  // Another device adds the second account.
+  const two = await device(browser)
+  await connect(two)
+  expect(await listed(two)).toEqual(['My outline'])
+  await two.evaluate(() => { window.chosen = 'other@example.com' })
+  await menu(two, 'Add outlines of another account…')
+  await expect(two.locator('#menu')).toContainText('Work')
+  await two.getByRole('menuitem', { name: 'Work' }).click()
+  await shows(two, ['job!'])
+})
+
+test('a deleted outline goes to the trash, and other devices ask', async ({ browser }) => {
+  const one = await device(browser)
+  await connect(one)
+  await write(one, 'home')
+  await create(one, 'Work')
+  await write(one, 'job')
+  await expect.poll(() => written(drive, 'Bulletproof – Work'), { timeout: 10000 }).toEqual(['job'])
+  const two = await device(browser)
+  await connect(two)
+  await menu(two, 'Work')
+  await shows(two, ['job'])
+
+  const other = wait(await one.context().newPage())
+  await other.goto('/')
+  await isOpen(other, 'Work')
+  await menu(one, 'Delete…')
+  await one.getByRole('button', { name: 'Delete' }).click()
+  for (const page of [one, other]) {
+    await isOpen(page, 'My outline')
+    await shows(page, ['home'])
+    expect(await listed(page)).toEqual(['My outline'])
+  }
+  expect(await one.evaluate(async () => (await indexedDB.databases()).map(d => d.name))).toEqual(['bulletproof'])
+  expect(drive.folders.map(f => f.name)).toEqual(['Bulletproof'])
+
+  await type(two, 'job', '!')
+  await expect(two.locator('.notice')).toContainText('was deleted from Google Drive', { timeout: 10000 })
+  await expect(two.locator('#drive')).toHaveText('Deleted')
+  expect(drive.folders.length).toBe(1) // nothing brings it back by itself
+  await two.reload()
+  await shows(two, ['job!'])
+  await two.getByRole('button', { name: 'Save it to Google Drive again' }).click()
+  await isSaved(two)
+  expect(written(drive, 'Bulletproof – Work')).toEqual(['job!'])
+  await expect(two.locator('.notice')).toHaveCount(0)
+
+  drive.folders.find(f => f.name.endsWith('Work')).trashed = true
+  await saveNow(two)
+  await two.getByRole('button', { name: 'Delete it here too' }).click()
+  await two.getByRole('button', { name: 'Delete', exact: true }).click()
+  await isOpen(two, 'My outline')
+  await shows(two, ['home'])
+})
+
+// ----- The move from one outline to several -----
+
+/** Leaves in the browser what the version before several outlines had. */
+async function goOlder(page, more = {}) {
+  await page.waitForTimeout(500)
+  await page.goto('/LICENSE.txt')
+  await page.evaluate(more => {
+    const get = k => JSON.parse(localStorage.getItem('bulletproof.' + k)), [e] = get('outlines'), t = get('tokens')[e.account]
+    localStorage.setItem('bulletproof.drive', JSON.stringify({ on: true, account: e.account, ...t, state: 'saved', at: get('sync').at, message: '', ...more }))
+    for (const k of ['outlines', 'open', 'sync', 'tokens']) { localStorage.removeItem('bulletproof.' + k); sessionStorage.removeItem('bulletproof.' + k) }
+  }, more)
+}
+
+test('two devices of the older version move at the same time', async ({ browser }) => {
+  const one = await device(browser)
+  await connect(one)
+  await write(one, 'a', 'b', 'c')
+  await expect.poll(() => written(drive, 'Bulletproof'), { timeout: 10000 }).toEqual(['a', 'b', 'c'])
+  const two = await device(browser)
+  await connect(two)
+  await shows(two, ['a', 'b', 'c'])
+  const folder = drive.folder.id, before = names(drive).length
+  await type(two, 'b', '2')
+  await Promise.all([goOlder(one), goOlder(two)])
+  await Promise.all([one.goto('/'), two.goto('/')])
+  for (const page of [one, two]) {
+    await expect(page.locator('#gate')).toBeHidden()
+    await isOpen(page, 'My outline')
+    await isSaved(page)
+  }
+  await expect.poll(async () => { await saveNow(one); return texts(one) }, { timeout: 10000 }).toEqual(['a', 'b2', 'c'])
+  await shows(two, ['a', 'b2', 'c'])
+  // The same folder, and only the change that was waiting.
+  expect(drive.folders.map(f => f.id)).toEqual([folder])
+  expect(names(drive).length).toBeLessThanOrEqual(before + 1)
+})
+
+test('moving without a connection, without an approval, and without a known account', async ({ browser }) => {
+  const page = await device(browser)
+  await connect(page)
+  await write(page, 'a')
+  await isSaved(page)
+  await goOlder(page, { token: null, state: 'sign-in', account: '' })
+  drive.broken = (q, act, fail, route) => route.abort()
+  await page.goto('/')
+  await expect(page.locator('#gate')).toBeHidden()
+  await expect(page.locator('#drive')).toHaveText('Reconnect')
+  await type(page, 'a', 'b')
+  await page.reload()
+  await shows(page, ['ab'])
+  drive.broken = null
+  // Not in this account, so nothing is written there.
+  await page.evaluate(() => { window.chosen = 'other@example.com' })
+  await page.locator('#drive').click()
+  await expect(page.locator('.notice')).toContainText('not in the Google Drive of other@example.com')
+  expect(drive.folders.length).toBe(1)
+  await page.evaluate(() => { window.chosen = undefined })
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await isSaved(page)
+  await expect.poll(() => written(drive, 'Bulletproof')).toContain('ab')
+  expect(drive.folders.map(f => f.owner)).toEqual(['someone@example.com'])
+})
+
+test('an outline for which saving was stopped goes back to its folder', async ({ browser }) => {
+  const page = await device(browser)
+  await connect(page)
+  await write(page, 'a')
+  await expect.poll(() => written(drive, 'Bulletproof'), { timeout: 10000 }).toEqual(['a'])
+  await goOlder(page, { on: false, token: null, account: '', state: '' })
+  await page.goto('/')
+  await expect(page.locator('#gate h1')).toHaveText('Connect your Google Drive')
+  await connect(page)
+  await isOpen(page, 'My outline')
+  expect(drive.folders.length).toBe(1)
+  await shows(page, ['a'])
 })

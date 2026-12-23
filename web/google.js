@@ -8,11 +8,27 @@ const API = 'https://www.googleapis.com/drive/v3'
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files'
 const LARGE = 4000000 // bytes; Google takes up to 5 MB in one request
 
-/** `kind`: 'sign-in', 'offline', 'full', 'taken', 'missing' or 'other'. */
+const FOLDER = 'application/vnd.google-apps.folder'
+const TOKENS = 'bulletproof.tokens'
+
+/** `kind`: 'sign-in', 'offline', 'full', 'taken', 'missing', 'gone' (the folder
+    of the outline), 'account' (the wrong one) or 'other'. */
 export class DriveError extends Error {
   constructor(kind, message) { super(message); this.kind = kind }
 }
 const sleep = ms => new Promise(yes => setTimeout(yes, ms))
+
+// What Google gave access to, by the address of the account. All tabs share it.
+const kept = () => { try { return JSON.parse(localStorage.getItem(TOKENS)) ?? {} } catch { return {} } }
+export const tokens = {
+  key: TOKENS,
+  of(account) { const t = account ? kept()[account] : null; return t && t.until > Date.now() ? t.token : null },
+  keep(account, token, until) { localStorage.setItem(TOKENS, JSON.stringify({ ...kept(), [account]: { token, until } })) },
+  drop(account) {
+    const { [account]: had, ...rest } = kept()
+    if (had) localStorage.setItem(TOKENS, JSON.stringify(rest))
+  },
+}
 
 let script = null
 /** Google's script is only loaded when the user asks to connect. */
@@ -24,8 +40,9 @@ const loadScript = () => script ??= new Promise((yes, no) => {
   document.head.append(s)
 })
 
-/** Opens Google's window. `hint` is the account from the last time. */
-export async function signIn(hint) {
+/** Opens Google's window. `hint` is the account from the last time, and without
+    one the user chooses. */
+async function signIn(hint) {
   await loadScript()
   return new Promise((yes, no) => {
     const failed = e => no(new DriveError('sign-in', {
@@ -40,8 +57,18 @@ export async function signIn(hint) {
         yes({ token: r.access_token, until: Date.now() + (Number(r.expires_in) - 60) * 1000 })
       },
       error_callback: e => failed(e.type),
-    }).requestAccessToken(hint ? { prompt: '', login_hint: hint } : {})
+    }).requestAccessToken(hint ? { prompt: '', login_hint: hint } : { prompt: 'select_account' })
   })
+}
+
+/** Asks Google for access, and gives the address of the account that the user
+    chose. This has to come from a click. */
+export async function getAccess(hint) {
+  const { token, until } = await signIn(hint)
+  const account = await makeDrive(() => token).account()
+  if (!account) throw new DriveError('other', 'Google did not tell which account this is.')
+  tokens.keep(account, token, until)
+  return account
 }
 
 /** Files on Google Drive. `token()` gives the token, or null if it has ended. */
@@ -97,7 +124,22 @@ export function makeDrive(token) {
         throw e
       }
     },
-    makeFolder: meta => json(`${API}/files?fields=id`, send('POST', { ...meta, mimeType: 'application/vnd.google-apps.folder' })),
+    /** The folders of all outlines, the oldest first. Older versions of the page
+        only know the one that is called 'outline'. */
+    async folders() {
+      const has = value => `appProperties has { key='bulletproof' and value='${value}' }`
+      return (await this.list(`mimeType='${FOLDER}' and trashed=false and (${has('outline')} or ${has('more')})`))
+        .map(f => ({ id: f.id, name: f.name, main: f.appProperties.bulletproof === 'outline' }))
+    },
+    /** The name and properties of a file, or null if there is none. */
+    async about(id) {
+      try { return await json(`${API}/files/${encodeURIComponent(id)}?fields=name,trashed,appProperties`) } catch (e) {
+        if (e.kind === 'missing') return null
+        throw e
+      }
+    },
+    rename: (id, name) => call(`${API}/files/${encodeURIComponent(id)}?fields=id`, send('PATCH', { name })),
+    makeFolder: meta => json(`${API}/files?fields=id`, send('POST', { ...meta, mimeType: FOLDER })),
     /** Writes a new file. Fails with 'taken' if there is one with this id. */
     async write(meta, content) {
       const about = { ...meta, mimeType: 'application/json' }, data = new Blob([JSON.stringify(content)], { type: 'application/json' })

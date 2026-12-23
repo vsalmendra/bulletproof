@@ -211,6 +211,8 @@ export const zoomOf = state => option(state.dtor_zoom)?.toNumber() ?? null
 export const zoomIndex = state => option(api.PageRoot(state))?.toNumber() ?? null
 export const indexOf = (state, id) => state.dtor_doc.dtor_items.findIndex(x => x.dtor_id.eq(ident(id)))
 export const count = state => state.dtor_doc.dtor_items.length
+/** Whether nothing is written in it. */
+export const isBlank = state => count(state) === 0 || (count(state) === 1 && (([x]) => !x.dtor_text.length && !x.dtor_note.length)(state.dtor_doc.dtor_items))
 
 /** The items in a backup, or the reason why it cannot be read. */
 export function readBackup(text) {

@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { makeDrive } from './drive.js'
+import { connected } from './page.js'
 
 const types = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', txt: 'text/plain', json: 'application/json', png: 'image/png', webmanifest: 'application/manifest+json' }
 
@@ -41,7 +42,8 @@ const test = base.extend({
 const color = page => page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--test').trim())
 const styles = async n => ({ 'style.css': `:root { --test: ${n} }` })
 /** Opens the app for the first time, and waits until its files are kept. */
-async function open(page, site) {
+async function open(page, site, before = connected) {
+  await before(page.context())
   await page.goto(site.url)
   await page.evaluate(() => navigator.serviceWorker.ready)
   await expect.poll(() => page.evaluate(async () => !!navigator.serviceWorker.controller && !!await caches.match('version.json'))).toBe(true)
@@ -158,14 +160,12 @@ test('an open page still reloads itself for a new version', async ({ page, site 
 test('Google Drive works beside the service worker, and nothing of it is kept', async ({ page, context, site }) => {
   const drive = makeDrive()
   await drive.attach(context)
-  await open(page, site)
+  await open(page, site, () => {})
+  await page.getByRole('button', { name: 'Connect Google Drive', exact: true }).click()
   await page.locator('#outline .text').first().click()
   await page.keyboard.type('Garden')
-  await page.getByRole('button', { name: 'Menu', exact: true }).click()
-  await page.getByRole('menuitem', { name: 'Save to Google Drive…' }).click()
-  await page.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect.poll(() => JSON.stringify(drive.all), { timeout: 15000 }).toContain('Garden')
   await expect(page.locator('#drive')).toHaveAttribute('aria-label', /^Saved to Google Drive/, { timeout: 15000 })
-  expect(JSON.stringify(drive.all)).toContain('Garden')
   const urls = await page.evaluate(async () => (await Promise.all((await caches.keys()).map(async n => (await (await caches.open(n)).keys()).map(r => r.url)))).flat())
   expect(urls.length).toBeGreaterThan(20)
   expect(urls.filter(u => !u.startsWith(site.url))).toEqual([])

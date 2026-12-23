@@ -2,6 +2,16 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.2.0 (2026-12-23)
+
+- You can have several outlines. Click the name next to the version number to switch, or to make, rename or delete one. Each has its own folder in Google Drive, its own calendar, time tracking and undo.
+- Outlines can be in different Google accounts. Each stays in the account that you chose for it.
+- Google Drive is now needed to write. The copy in your browser stays, so you can go on without a connection, or when the approval by Google has ended.
+- Is your outline saved to Google Drive already? Then you have nothing to do. It is called "My outline" now, and stays in the folder that it has.
+- Is it only in your browser? You can still read and download it. Connect Google Drive to go on writing, and it gets a folder there.
+- If the folder of an outline is deleted from Google Drive, the app no longer makes a new one by itself. It asks what to do with the copy in your browser.
+- The privacy policy and the page about the app describe these changes.
+
 ## 0.1.0 (2026-12-23)
 
 - This is the first numbered version. The number is next to the logo, and clicking it shows these notes.

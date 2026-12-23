@@ -1,15 +1,18 @@
 // Browser storage: the outline, what was on screen, and when it was last
-// backed up. The outline is in a log of changes, see journal.js.
+// backed up. The outline is in a log of changes, see journal.js. Each outline has
+// all of this for itself.
 import * as core from './core.js'
 import { makeJournal } from './journal.js'
 import { command as cmd } from './core.js'
+import { outlines, baseOf } from './outlines.js'
 
-const OUTLINE = 'bulletproof.outline' // from older versions, which had all of it in one text
-const MOVED = 'bulletproof.moved' // which text that was when the log took it over
-const VIEW = 'bulletproof.view'
-const BACKUP = 'bulletproof.backup'
-const TIMER = 'bulletproof.timer' // from older versions
-const DAMAGED = 'bulletproof.damaged'
+const BASE = baseOf(outlines.mine)
+const OUTLINE = `${BASE}.outline` // from older versions, which had all of it in one text
+const MOVED = `${BASE}.moved` // which text that was when the log took it over
+const VIEW = `${BASE}.view`
+const BACKUP = `${BASE}.backup`
+const TIMER = `${BASE}.timer` // from older versions
+const DAMAGED = `${BASE}.damaged`
 const DAY = 86400000
 
 const readJson = key => {
@@ -86,7 +89,7 @@ const journal = makeJournal({
   },
   seen,
   changed: () => store.onStored(),
-})
+}, BASE)
 
 function report(e) {
   if (e) console.error(e)
@@ -128,6 +131,7 @@ export const store = {
       state = core.fromItems(items)
       opened = items
       fresh = created
+      outlines.begin(await journal.drive.state())
       if (bad.length) {
         // A page with a part of the outline is better than none.
         this.damaged = JSON.stringify(bad)
@@ -214,7 +218,7 @@ export const store = {
 
   /** Saves before the page is hidden or closed, when there may be no time to wait. */
   async leave() {
-    if (stored === edits) return
+    if (stored === edits || !outlines.current) return
     let done = () => {}
     try { this.saveView(); done = journal.note() } catch (e) { console.error(e) }
     await this.flush()

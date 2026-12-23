@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="An outliner that keeps your data in your browser.">
+<meta name="description" content="An outliner that keeps your data in your own Google Drive.">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self'; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="version" content="">
 <title>Bulletproof</title>
@@ -42,6 +42,7 @@
 <aside id="pane" class="pane" aria-label="Time tracking" hidden></aside>
 
 <main id="page">
+  <section id="gate" hidden></section>
   <div id="title" hidden></div>
   <div id="outline" tabindex="-1" role="list" aria-label="Outline"></div>
   <p id="empty" hidden></p>
