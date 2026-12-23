@@ -23,6 +23,7 @@ function openDatabase() {
   r.onupgradeneeded = () => {
     r.result.createObjectStore('changes', { keyPath: 'n' })
     r.result.createObjectStore('checkpoints', { keyPath: 'n' })
+    r.result.createObjectStore('drive') // for saving to Google Drive, not used yet
   }
   return result(r)
 }
