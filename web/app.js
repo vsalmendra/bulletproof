@@ -951,6 +951,8 @@ $('more').onclick = () => {
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo },
     '-',
     { label: 'Keyboard shortcuts', keys: keys('Ctrl+/', '⌘/'), act: showHelp },
+    { label: 'About Bulletproof', href: 'about.html' },
+    { label: 'Privacy policy', href: 'privacy.html' },
     { label: 'Source code and license', href: 'https://github.com/vsalmendra/bulletproof' },
     { label: 'Third-party notices', href: 'notices.txt' },
   ])
