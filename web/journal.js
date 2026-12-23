@@ -9,10 +9,8 @@
 // history of each tab.
 import * as log from './log.js'
 
-const NAME = 'bulletproof'
-const TAIL = 'bulletproof.tail.'
 const STATE = 'state'
-const STEPS = 'bulletproof.steps' // the last steps, if the page closed before they were stored
+const SESSION = 'bulletproof.steps.name' // names the undo history of this tab
 const MAX = 200 // steps that can be undone
 
 const result = r => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error) })
@@ -22,8 +20,8 @@ const finished = t => new Promise((yes, no) => {
 })
 const after = n => IDBKeyRange.lowerBound(n, true)
 
-function openDatabase() {
-  const r = indexedDB.open(NAME, 1)
+function openDatabase(name) {
+  const r = indexedDB.open(name, 1)
   r.onupgradeneeded = () => {
     r.result.createObjectStore('changes', { keyPath: 'n' })
     r.result.createObjectStore('checkpoints', { keyPath: 'n' })
@@ -44,8 +42,11 @@ function newTab() {
     gives the new number of an item. `quiet()` waits until that disturbs
     nothing. `seen(plain, find)` is asked whether a change by another tab only
     notes the time, and takes it over if so. `changed()` is called when there
-    are new entries. */
-export function makeJournal(page) {
+    are new entries. `name` is that of the database, and what the names of the
+    rest start with. With `quiet` nobody sees the outline, and there is no undo. */
+export function makeJournal(page, name, { quiet = false } = {}) {
+  const TAIL = `${name}.tail.`
+  const STEPS = `${name}.steps` // the last steps, if the page closed before they were stored
   const tab = newTab()
   let db = null
   let stored = log.start(tab) // what is in the database, as far as this tab knows
@@ -155,10 +156,10 @@ export function makeJournal(page) {
     const WEEK = 7 * 86400000
     let late = null
     try {
-      session = sessionStorage.getItem(STEPS + '.name')
+      session = sessionStorage.getItem(SESSION)
       late = JSON.parse(sessionStorage.getItem(STEPS))
       sessionStorage.removeItem(STEPS)
-      if (!session) sessionStorage.setItem(STEPS + '.name', session = String(tab))
+      if (!session) sessionStorage.setItem(SESSION, session = String(tab))
     } catch { session ??= String(tab) }
     const [head, list] = await inOne(async (all, points, drive) => {
       // Those of tabs that were closed go after a week.
@@ -323,6 +324,11 @@ export function makeJournal(page) {
       return { upTo, versions: log.write(change) }
     }, 'readonly'),
     everything: () => inOne(async (all, points) => log.write(await everything(all, points)), 'readonly'),
+    /** Whether nothing was written yet. */
+    blank: () => inOne(async (all, points) => {
+      const live = log.write(await everything(all, points)).filter(v => !v.gone)
+      return live.length <= 1 && live.every(isBlank)
+    }, 'readonly'),
 
     /** Adds what other devices wrote. What this one changed at the same time
         gets newer versions, so for each item the device that comes last wins. */
@@ -363,12 +369,13 @@ export function makeJournal(page) {
 
   return {
     drive,
+    close() { others?.close(); db?.close() },
     /** Reads the outline, or stores the items of `first()` if there is none.
         `bad` are the entries that could not be read, if any. */
     async open(first) {
-      db = await openDatabase()
+      db = await openDatabase(name)
       db.onversionchange = () => db.close()
-      if ('BroadcastChannel' in globalThis) others = new BroadcastChannel(NAME)
+      if ('BroadcastChannel' in globalThis) others = new BroadcastChannel(name)
       const none = async (all, points) => !await lastKey(all) && !await lastKey(points)
       let created = false
       if (await inOne(none, 'readonly')) {
@@ -400,10 +407,10 @@ export function makeJournal(page) {
       stored = log.receive(stored, log.join(parts))
       const read = log.open(stored)
       shown = read.log
-      try { await findSteps() } catch (e) { console.error(e) } // the outline matters more
+      if (!quiet) try { await findSteps() } catch (e) { console.error(e) } // the outline matters more
 
       others?.addEventListener('message', () => { inTurn(pull).catch(console.error) })
-      addEventListener('storage', e => {
+      if (!quiet) addEventListener('storage', e => {
         // Another tab was hidden or closed. If it cannot store its last change,
         // this one does it.
         if (!e.key?.startsWith(TAIL) || !e.newValue) return

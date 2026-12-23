@@ -25,7 +25,7 @@ test('the time of a task can be edited', async ({ page }) => {
   await expect(page.locator('.estimate')).toContainText('Estimate left: 45min (1 task)')
   await menu(0, 'Edit time…')
   await page.getByLabel('Hours').fill('1')
-  await page.getByRole('button', { name: 'Save' }).click()
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
   await expect(page.locator('.task .time')).toHaveText('1:20:00')
   await page.reload()
   await expect(page.locator('.task .time')).toHaveText('1:20:00')

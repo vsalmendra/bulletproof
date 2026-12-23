@@ -7,37 +7,33 @@
 // one device can write the next change. The others read it first, and then try
 // the one after it. In case Google ever accepts an id from two devices at the
 // same moment, each device reads the files again that it just wrote or read.
+import * as core from './core.js'
 import * as log from './log.js'
-import { DriveError, makeDrive, signIn } from './google.js'
+import { DriveError, getAccess, makeDrive, tokens } from './google.js'
+import { makeJournal } from './journal.js'
+import { NAME, baseOf, folderName, nameOf, outlines } from './outlines.js'
 
-const KEY = 'bulletproof.drive'
-const FOLDER = 'application/vnd.google-apps.folder'
 const FORMAT = 1
 const SOON = 4000 // after a change, so that typing makes few files
 const OFTEN = 30000 // between looks for the changes of others
 const DAY = 86400000
 const KEEP = 30 * DAY // how long files stay that a checkpoint has made unnecessary
 
-const read = () => { try { return JSON.parse(localStorage.getItem(KEY)) ?? {} } catch { return {} } }
+const keyOf = id => `${baseOf(id)}.sync`
+/** What all tabs know about an outline: `state`, `message`, `waiting`, which
+    tells whether there are changes that are not on Google Drive, and `at`, the
+    time when everything was there. */
+export const statusOf = id => { try { return JSON.parse(localStorage.getItem(keyOf(id))) ?? {} } catch { return {} } }
 
-/** `data` is the part of the journal about Google Drive. `flush()` stores what
-    is only on the page so far, and `changed()` is called when there is something
-    new to show. */
-export function makeSync(data, flush, changed) {
-  // All tabs see this: `on`, `account`, `token`, `until`, `state`, `message`,
-  // and `at`, the time when everything was saved.
-  let shared = read()
-  const share = more => {
-    shared = { ...read(), ...more }
-    try { localStorage.setItem(KEY, JSON.stringify(shared)) } catch (e) { console.error(e) }
-    changed()
-  }
-  const token = () => shared.token && shared.until > Date.now() ? shared.token : null
+/** The work for one outline. `data` is the part of its journal about Google
+    Drive, `flush()` stores what is only on the page so far, and `share()` notes
+    how it goes. */
+function makeWork(id, data, flush, share) {
+  const entry = () => outlines.find(id) ?? { account: '', folder: '' }
+  const token = () => tokens.of(entry().account)
   const drive = makeDrive(token)
-  const others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(KEY) : null
-  let leader = false // one tab talks to Google
-  let running = null, again = false, timer = 0
   let looked = 0 // when all files were listed
+  let news = 0 // counts what was stored here
 
   const parse = f => {
     const m = /^(change|checkpoint) (\d+)\.json$/.exec(f.name)
@@ -48,26 +44,45 @@ export function makeSync(data, flush, changed) {
     return file
   }
 
-  async function findFolder() {
-    const q = `mimeType='${FOLDER}' and trashed=false and appProperties has { key='bulletproof' and value='outline' }`
-    // If two devices made one at the same time, both use the older one.
-    const [folder] = await drive.list(q)
-    if (folder) return { folder: folder.id, first: folder.appProperties.first }
-    const id = await drive.newName(), first = await drive.newName()
-    await drive.makeFolder({ id, name: 'Bulletproof', appProperties: { bulletproof: 'outline', first } })
-    return { folder: id, first }
+  /** Makes sure that the folder is there, and that the log knows it. Nothing is
+      written anywhere else: neither to a folder that was deleted, nor to one of
+      another account. */
+  async function enter() {
+    if (Date.now() - looked > DAY && entry().folder) {
+      const folders = await drive.folders(), e = entry()
+      if (e.main && !e.make) {
+        // Two devices made one at the same time. Both use the older one.
+        const folder = outlines.older(folders, e.folder)
+        if (folder !== e.folder && !outlines.all.some(x => x.account === e.account && x.folder === folder)) outlines.change(id, { folder })
+      }
+      outlines.adopt(e.account, folders)
+    }
+    let e = entry()
+    if (e.make) {
+      try {
+        await drive.makeFolder({ id: e.folder, name: folderName(e.name), appProperties: { bulletproof: e.main ? 'outline' : 'more', first: e.make } })
+      } catch (x) { if (x.kind !== 'taken') throw x } // it was made before, and the answer got lost
+      outlines.change(id, { make: undefined, renamed: undefined })
+    }
+    const about = await drive.about(e.folder), account = e.account
+    e = entry()
+    if (!outlines.mayWrite(e, account, !!about && !about.trashed)) throw new DriveError('gone', 'The folder of this outline is not on Google Drive any more.')
+    if (e.renamed) {
+      if (about.name !== folderName(e.name)) await drive.rename(e.folder, folderName(e.name))
+      if (entry().name === e.name) outlines.change(id, { renamed: undefined })
+    } else if (nameOf(about.name) !== e.name) outlines.change(id, { name: nameOf(about.name) })
+
+    const state = await data.state()
+    if (state?.folder !== e.folder) {
+      looked = 0
+      await data.set({ on: true, folder: e.folder, n: 0, next: about.appProperties.first, up: null, checkpoint: 0, versions: 0 })
+    } else if (!state.on) await data.sent({ on: true })
   }
 
   /** Lists the folder and takes over what is new. This is for the start, and
       once a day, because devices that were away for long need a checkpoint. */
   async function look() {
-    const { folder, first } = await findFolder()
-    let state = await data.state()
-    if (state?.folder !== folder) {
-      state = { on: true, folder, n: 0, next: first, up: null, checkpoint: 0, versions: 0 }
-      await data.set(state)
-    } else if (!state.on) await data.set(state = { ...state, on: true })
-
+    const state = await data.state(), { folder } = state
     const files = (await drive.list(`'${folder}' in parents and trashed=false`)).map(parse).filter(Boolean)
     const now = Math.max(0, ...files.map(f => f.at)) // the clock here may be wrong
     for (const f of files) f.age = now - f.at
@@ -166,28 +181,49 @@ export function makeSync(data, flush, changed) {
 
   async function round() {
     if (!token()) throw new DriveError('sign-in', 'The approval by Google has ended.')
-    let files = []
     await flush()
-    if (Date.now() - looked > DAY) files = await look()
+    await enter()
+    const files = Date.now() - looked > DAY ? await look() : []
     await recheck()
     await pull()
+    const before = news
     await push()
-    share({ state: 'saved', at: Date.now(), message: '' })
+    share({ state: 'saved', at: Date.now(), message: '', ...news === before ? { waiting: false } : {} })
     await tidy(files)
   }
+
+  return { entry, token, drive, round, lookAgain() { looked = 0 }, stored() { news++ } }
+}
+
+/** Keeps the outline of this tab and Google Drive in agreement. `changed()` is
+    called when there is something new to show. */
+export function makeSync(data, flush, changed) {
+  const id = outlines.mine, KEY = keyOf(id)
+  let shared = statusOf(id)
+  const share = more => {
+    if (!outlines.find(id)) return
+    shared = { ...statusOf(id), ...more }
+    try { localStorage.setItem(KEY, JSON.stringify(shared)) } catch (e) { console.error(e) }
+    changed()
+  }
+  const work = makeWork(id, data, flush, share), { entry, token, drive } = work
+  const on = () => !!entry().folder
+  const others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(KEY) : null
+  let leader = false // one tab talks to Google
+  let running = null, again = false, timer = 0
 
   /** Reads and writes everything that is new. */
   function sync() {
     clearTimeout(timer)
     timer = 0
-    if (!shared.on) return Promise.resolve()
+    if (!on()) return Promise.resolve()
     if (!leader) { others?.postMessage('sync'); return Promise.resolve() }
     if (running) { again = true; return running }
-    running = round().catch(e => {
+    running = work.round().catch(e => {
       if (!e.kind) console.error(e)
-      if (e.kind === 'missing') looked = 0 // look at the whole folder again
-      if (e.kind === 'sign-in') share({ token: null, state: 'sign-in', message: e.message })
-      else share({ state: e.kind === 'offline' ? 'offline' : 'problem', message: e.message || String(e) })
+      if (e.kind === 'missing' || e.kind === 'gone') work.lookAgain() // at the whole folder
+      if (e.kind === 'sign-in') tokens.drop(entry().account)
+      share({ state: ['offline', 'sign-in', 'gone'].includes(e.kind) ? e.kind : 'problem', message: e.message || String(e) })
     }).finally(() => {
       running = null
       if (again) { again = false; soon() }
@@ -195,20 +231,24 @@ export function makeSync(data, flush, changed) {
     return running
   }
   function soon() {
-    if (shared.on && token() && !timer) timer = setTimeout(sync, SOON)
+    work.stored()
+    if (on() && !shared.waiting) share({ waiting: true })
+    if (on() && token() && !timer) timer = setTimeout(sync, SOON)
   }
 
   others?.addEventListener('message', () => { if (leader) sync() })
+  let had = token()
   addEventListener('storage', e => {
-    if (e.key !== KEY) return
-    const had = token()
-    shared = read()
+    if (e.key === KEY) shared = statusOf(id)
+    else if (e.key !== tokens.key) return
     changed()
     if (leader && token() && !had) sync()
+    had = token()
   })
-  const poll = () => { if (shared.on && !document.hidden && token()) sync() }
+  const poll = () => { if (on() && !document.hidden && token()) sync().then(() => catchUp(id)).catch(console.error) }
   setInterval(() => {
-    if (leader && shared.on && !token() && shared.state !== 'sign-in') share({ token: null, state: 'sign-in', message: '' })
+    if (had && !token()) changed()
+    had = token()
     poll()
   }, OFTEN)
   addEventListener('online', poll)
@@ -217,7 +257,7 @@ export function makeSync(data, flush, changed) {
   // The first time that this page read what is there, or could not.
   const started = new Promise(yes => {
     const begin = () => { leader = true; sync().then(yes) }
-    if (!shared.on || !token()) yes()
+    if (!on() || !token()) yes()
     if (!navigator.locks) return begin()
     navigator.locks.request(KEY, { ifAvailable: true }, lock => {
       if (lock) { begin(); return new Promise(() => {}) }
@@ -226,26 +266,110 @@ export function makeSync(data, flush, changed) {
     })
   })
 
+  /** Gets a folder for this outline: the one that it had, one that is there
+      already if nothing is written here, or a new one. */
+  async function link(account) {
+    const there = makeDrive(() => tokens.of(account)), folders = await there.folders()
+    await flush()
+    const e = entry(), f = outlines.choose(account, folders, e.was ?? '', await data.blank())
+    if (f.make) {
+      const folder = await there.newName(), make = await there.newName()
+      outlines.change(id, { account, folder, make, main: f.main, name: f.main || e.name !== NAME ? e.name : 'Outline from this browser' })
+    } else outlines.change(id, { account, folder: f.id, main: f.main, name: nameOf(f.name) })
+    outlines.adopt(account, folders)
+  }
+
   return {
-    get status() { return shared },
+    /** `on` tells whether the outline has a place on Google Drive. */
+    get status() {
+      const { state } = shared
+      return { ...shared, on: on(), account: entry().account, state: on() && !token() && state !== 'gone' ? 'sign-in' : state }
+    },
     /** Whether there is a recent copy on Google Drive. */
-    get recent() { return !!shared.on && Date.now() - (shared.at ?? 0) < DAY },
-    get folder() { return data.state().then(s => s?.folder ? `https://drive.google.com/drive/folders/${s.folder}` : null) },
+    get recent() { return on() && Date.now() - (shared.at ?? 0) < DAY },
+    get folder() { const { folder, make } = entry(); return folder && !make ? `https://drive.google.com/drive/folders/${folder}` : null },
     started,
     soon,
     sync,
     /** Asks Google for access. This has to come from a click. */
     async connect() {
-      const got = await signIn(shared.account)
-      share({ on: true, ...got, state: 'busy', message: '' })
-      looked = 0
-      try { share({ account: await drive.account() }) } catch (e) { console.error(e) } // only a hint for the next time
+      const e = entry(), account = await getAccess(e.account || e.hint)
+      if (!e.folder) await link(account)
+      else if (e.account && account !== e.account) throw new DriveError('account', `You chose ${account}, but this outline is saved in the Google Drive of ${e.account}.`)
+      else if (!e.account) {
+        // Older versions did not always know it.
+        if (!await makeDrive(() => tokens.of(account)).about(e.folder)) throw new DriveError('account', `This outline is not in the Google Drive of ${account}.`)
+        outlines.change(id, { account })
+      }
+      had = token()
+      share({ state: 'busy', message: '', ...e.folder ? {} : { waiting: true } })
+      work.lookAgain()
       await sync()
     },
-    async stop() {
-      share({ on: false, token: null, state: '', message: '', account: '' })
-      const state = await data.state()
-      if (state) await data.sent({ on: false })
+    /** Saves an outline whose folder was deleted to a new one. */
+    async saveAgain() {
+      const folder = await drive.newName(), make = await drive.newName()
+      outlines.change(id, { folder, make, main: false })
+      share({ state: 'busy', message: '', waiting: true })
+      await sync()
     },
   }
+}
+
+// ----- Outlines that no tab shows -----
+
+/** Opens an outline without showing it, and calls `f(work, items)`, where
+    `items()` gives what is in it. Does nothing if a tab has it open. */
+async function inBackground(id, f) {
+  const go = async lock => {
+    if (!lock) return false
+    let items = null
+    const journal = makeJournal({
+      changes: () => [], quiet: async () => {}, seen: () => false, changed: () => {}, show: now => { items = now },
+    }, baseOf(id), { quiet: true })
+    try {
+      items = (await journal.open(() => core.fresh().dtor_doc.dtor_items)).items
+      const share = more => { if (outlines.find(id)) localStorage.setItem(keyOf(id), JSON.stringify({ ...statusOf(id), ...more })) }
+      await f(makeWork(id, journal.drive, async () => {}, share), () => items)
+    } finally { journal.close() }
+    return true
+  }
+  return navigator.locks ? navigator.locks.request(keyOf(id), { ifAvailable: true }, go) : false
+}
+
+let catching = false
+/** Sends what is waiting in the other outlines, such as changes from when there
+    was no connection. */
+async function catchUp(id) {
+  if (catching) return
+  catching = true
+  try {
+    for (const e of outlines.all) {
+      if (e.id === id || !e.folder || !statusOf(e.id).waiting || !tokens.of(e.account)) continue
+      await inBackground(e.id, work => work.round()).catch(x => { if (!x.kind) console.error(x) })
+    }
+  } finally { catching = false }
+}
+
+// ----- Accounts -----
+
+/** Adds the outlines that are in an account, and gives their number. */
+export async function findOutlines(account) {
+  const folders = await makeDrive(() => tokens.of(account)).folders()
+  outlines.adopt(account, folders)
+  return folders.length
+}
+
+/** Adds a new outline to the list. Its folder is made when it is opened. */
+export async function newOutline(name, account) {
+  const drive = makeDrive(() => tokens.of(account)), folder = await drive.newName(), make = await drive.newName()
+  outlines.add({ id: folder, name, account, folder, main: false, make })
+  return folder
+}
+
+/** Puts the folder of an outline in the trash of Google Drive. */
+export async function trashOutline(id) {
+  const { account, folder, make } = outlines.find(id)
+  if (make || !folder) return
+  try { await makeDrive(() => tokens.of(account)).trash(folder) } catch (e) { if (e.kind !== 'missing') throw e }
 }

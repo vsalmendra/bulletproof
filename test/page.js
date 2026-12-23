@@ -14,8 +14,17 @@ export function wait(page) {
   return page
 }
 
+/** Makes the page start as if its outline had been connected to Google Drive
+    before, and the approval had ended. Without that it cannot be changed. */
+export const connected = context => context.addInitScript(() => {
+  if (location.hostname !== 'localhost' || localStorage.getItem('bulletproof.outlines')) return
+  localStorage.setItem('bulletproof.outlines', JSON.stringify([{ id: '', name: 'My outline', account: 'someone@example.com', folder: 'none', main: true }]))
+  localStorage.setItem('bulletproof.sync', JSON.stringify({ at: 1 }))
+})
+
 export const test = base.extend({
   context: async ({ context }, use) => {
+    await connected(context)
     const plain = context.newPage.bind(context)
     context.newPage = async () => wait(await plain())
     await use(context)
@@ -24,18 +33,18 @@ export const test = base.extend({
 export { expect }
 
 /** All entries in the database. */
-export const entries = page => page.evaluate(async () => {
+export const entries = (page, name = 'bulletproof') => page.evaluate(async name => {
   const done = r => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error) })
-  const db = await done(indexedDB.open('bulletproof', 1))
+  const db = await done(indexedDB.open(name, 1))
   const t = db.transaction(['changes', 'checkpoints'])
   const r = { changes: await done(t.objectStore('changes').getAll()), checkpoints: await done(t.objectStore('checkpoints').getAll()) }
   db.close()
   return r
-})
+}, name)
 
 /** The newest version of each bullet that is stored, by its name. */
-export async function stored(page) {
-  const { changes, checkpoints } = await entries(page), r = {}
+export async function stored(page, name) {
+  const { changes, checkpoints } = await entries(page, name), r = {}
   for (const v of [...checkpoints, ...changes].flatMap(c => c.versions)) {
     const had = r[v.id]
     if (!had || v.n > had.n || (v.n === had.n && v.tab > had.tab)) r[v.id] = v

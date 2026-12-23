@@ -1,6 +1,6 @@
 # Bulletproof
 
-An outliner in the style of Workflowy that runs entirely in the browser. There is no server and no account: the outline is kept in the browser's storage and, if you like, in your Google Drive. The app regularly offers to download a backup.
+An outliner in the style of Workflowy that runs entirely in the browser. There is no server: outlines are kept in your own Google Drive, with a copy in the browser's storage. The app regularly offers to download a backup.
 
 What sets it apart is that the outliner itself is written in [Dafny](https://dafny.org), with specifications that are checked by a theorem prover. The JavaScript that runs in the browser is generated from that code.
 
@@ -25,7 +25,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, sync, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+Compared to Workflowy it leaves out sharing, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
 
 ## Installing it
 
@@ -85,13 +85,22 @@ The outline is a log of changes in the browser's database (IndexedDB). Every ite
 - What was typed just before closing is noted in `localStorage`, in case the database gets it too late.
 - An outline from an older version, which was one text in `localStorage`, is taken over the first time, and that text is left as it was.
 
-## Google Drive
+## Outlines and Google Drive
 
-"Save to Google Drive…" in the menu connects the page to a Google account. The outline is then also saved to a folder called "Bulletproof" there, and devices that are connected to the same account share it.
+There can be any number of outlines. The name next to the version opens the list, to switch, and to make, rename and delete outlines. Each has a folder of its own in Google Drive, in the Google account that was chosen for it, and its own calendar, time tracking, settings for backups and undo history.
 
-- Each file is a change, or a checkpoint with everything so far. Files are never edited.
-- Each file names the id of the next one. Google accepts an id only once, so one device can write the next change, and the others read it first. If two devices change the same item, the one that saves later wins for that item.
-- A few seconds after a change it is sent, and every half minute the page looks for changes of other devices.
+Google Drive has to be connected before anything can be written. An outline that is only in the browser, from an older version, can be read and downloaded before. Once an outline has a folder, the browser's copy is enough to go on without a connection.
+
+- **Folders.** The first outline is in "Bulletproof", the others are in "Bulletproof – " and their name. Renaming a folder in Drive renames the outline. The app finds the folders by a property (`bulletproof`), which is `outline` for the first one, the only one that versions before 0.2.0 know, and `more` for the others.
+- **Accounts.** An outline is only written with an approval for its own account. If another account is picked in Google's window, nothing is sent.
+- **Another device.** Connecting an account there adds all of its outlines. If something was written on that device before, it stays an outline of its own.
+- **Deleting.** The folder goes to Drive's trash, and the browser's copy is deleted. Other devices keep their copy and ask what to do with it. Nothing brings a deleted folder back by itself.
+- **Moving from an older version.** Nothing is copied: the outline in the browser and its folder stay where they are and become the first in the list. So devices can move at the same time, and pages of the older version keep working beside them.
+
+In a folder, each file is a change, or a checkpoint with everything so far.
+
+- Files are never edited. Each names the id of the next one. Google accepts an id only once, so one device can write the next change, and the others read it first. If two devices change the same item, the one that saves later wins for that item.
+- A few seconds after a change it is sent, and every half minute the page looks for changes of other devices. Changes in outlines that are not open, which had to wait for a connection, are sent too.
 - Files that a checkpoint has made unnecessary go to Drive's trash after 30 days.
 - The app asks for the `drive.file` permission, which only covers files that it made. Nothing is loaded from Google before you connect.
 - Without a server, Google gives access for an hour at a time. After that the page shows "Reconnect", and changes stay in the browser until you click it.
@@ -116,6 +125,7 @@ To run your own copy, make an OAuth client ID for a web application in the Googl
 | `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
+| `Outlines.dfy` | Which folder and account an outline belongs to | No two outlines share a folder. Connecting an account never drops or changes an outline that is in the list, and never puts two outlines together |
 | `Place.dfy`, `Sort.dfy` | The order of items as numbers | The numbers put the items in the order of the outline |
 | `Rows.dfy` | From versions to an outline | Any set of versions gives a valid outline with every item once, even if devices moved items into each other |
 | `History.dfy` | Saving and reading the log | Reading gives back the outline that was saved. A change has only versions that are new, and nothing of other tabs is lost when changes are put together |

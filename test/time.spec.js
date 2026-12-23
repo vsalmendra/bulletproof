@@ -235,7 +235,7 @@ test('nothing is saved while time just passes, and other tabs keep their undo hi
   await expect(row(other, 'Water')).toBeVisible()
   // Both tabs show the same time, and neither keeps it anywhere else.
   await expect(row(other, 'Dig the beds').locator('.time')).toHaveText(/^1:5\d$/)
-  expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(['bulletproof.backup', 'bulletproof.pane', 'bulletproof.view'])
+  expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(['bulletproof.backup', 'bulletproof.outlines', 'bulletproof.pane', 'bulletproof.sync', 'bulletproof.view'])
 })
 
 test('a session from an older version goes on after the update', async ({ page }) => {
@@ -265,7 +265,7 @@ test('changing when tracking began', async ({ page }) => {
   await button(page, 'Pause').click()
   await page.clock.runFor(10 * 60000)
   await button(page, 'Track time').click()
-  const save = page.getByRole('button', { name: 'Save' }), hint = page.locator('dialog .hint')
+  const save = page.getByRole('button', { name: 'Save', exact: true }), hint = page.locator('dialog .hint')
   await button(page, 'Since 12:20').click()
   await expect(page.getByLabel('Time', { exact: true })).toBeFocused()
   await page.getByLabel('Time', { exact: true }).fill('13:00')
