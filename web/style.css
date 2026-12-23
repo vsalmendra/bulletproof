@@ -255,3 +255,38 @@ body.timed #page { padding-left: 62px; }
   .task .chip:not(:empty) { max-width: 72px; }
 }
 @media print { .pane, #clock, #days, .pin, .single { display: none !important; } }
+
+/* Formatting */
+.f-b { font-weight: 700; }
+.f-i { font-style: italic; }
+.f-u { text-decoration: underline; text-underline-offset: 3px; }
+.f-s { text-decoration: line-through; }
+.f-u.f-s { text-decoration: underline line-through; }
+.f-c { padding: 1px 4px; border-radius: 4px; background: var(--wash); font: 14px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+[class*="f-bg-"] { border-radius: 3px; background: hsl(var(--tone) var(--rich, 90%) 82%); box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+[class*="f-fg-"] { color: hsl(var(--tint) var(--rich, 75%) 38%); }
+.f-bg-red { --tone: 5; } .f-bg-orange { --tone: 28; } .f-bg-yellow { --tone: 52; } .f-bg-green { --tone: 130; }
+.f-bg-blue { --tone: 210; } .f-bg-purple { --tone: 270; } .f-bg-gray { --tone: 200; --rich: 8%; }
+.f-fg-red { --tint: 5; } .f-fg-orange { --tint: 24; } .f-fg-yellow { --tint: 45; } .f-fg-green { --tint: 135; }
+.f-fg-blue { --tint: 212; } .f-fg-purple { --tint: 270; } .f-fg-gray { --tint: 200; --rich: 6%; }
+@media (prefers-color-scheme: dark) {
+  [class*="f-bg-"] { background: hsl(var(--tone) var(--rich, 55%) 28%); }
+  [class*="f-fg-"] { color: hsl(var(--tint) var(--rich, 75%) 66%); }
+}
+#format, #suggest { position: fixed; z-index: 9; background: var(--paper); border-radius: 9px; box-shadow: var(--shadow); padding: 4px; font-size: 14px; }
+#format .styles, .swatches { display: flex; align-items: center; gap: 2px; }
+#format button { display: grid; place-items: center; min-width: 30px; height: 30px; padding: 0 6px; border-radius: 6px; }
+#format .styles button:hover { background: var(--wash); }
+#format [aria-pressed=true] { box-shadow: inset 0 0 0 1.5px var(--accent); }
+#format .styles span { padding: 0 4px; line-height: 20px; }
+#format svg { width: 17px; height: 17px; }
+.swatches { padding: 4px; }
+.swatches span { flex: 1; min-width: 84px; color: var(--soft); font-size: 13px; }
+.swatches button:hover { box-shadow: inset 0 0 0 1px var(--faint); }
+.swatches button[class*="f-bg-"] { min-width: 24px; height: 24px; }
+.swatches button[class*="f-fg-"] { min-width: 24px; height: 24px; font-weight: 700; }
+#suggest { min-width: 170px; max-width: min(420px, calc(100vw - 16px)); max-height: 260px; overflow-y: auto; }
+#suggest button { display: flex; justify-content: space-between; gap: 18px; width: 100%; padding: 4px 9px; border-radius: 6px; text-align: left; }
+#suggest button:hover, #suggest [aria-selected=true] { background: var(--wash); }
+#suggest small { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.linkbox { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }

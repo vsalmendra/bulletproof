@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -64,7 +64,10 @@ const cursor = c =>
 
 /** Every command the application has. */
 export const command = {
-  setText: (id, text, pos, join) => K.create_SetText(num(id), toDafny(text), num(pos), join),
+  /** `kinds` are styles that were turned on or off just before typing. */
+  setText: (id, text, pos, join, kinds = []) => K.create_SetText(num(id), toDafny(text), num(pos), join, _dafny.Seq.of(...kinds.map(toDafny))),
+  style: (id, a, b, kind) => K.create_Style(num(id), num(a), num(b), toDafny(kind)),
+  styleRun: (x, y, kind) => K.create_StyleRun(num(x), num(y), toDafny(kind)),
   setNote: (id, text, pos, join) => K.create_SetNote(num(id), toDafny(text), num(pos), join),
   enter: (id, a, b) => K.create_Enter(num(id), num(a), num(b)),
   backspace: id => K.create_Backspace(num(id)),
@@ -131,7 +134,7 @@ export const clockOf = state => ({ last: state.dtor_last.toNumber(), pending: st
 
 const item = x => ({
   id: x.dtor_id.toNumber(), text: x.dtor_text, note: x.dtor_note,
-  done: x.dtor_done, collapsed: x.dtor_collapsed,
+  done: x.dtor_done, collapsed: x.dtor_collapsed, raw: x,
 })
 
 /** What to draw. */
@@ -185,10 +188,46 @@ export function asCopy(own) {
   return copy(s, top[0].dtor_id, top.at(-1).dtor_id)?.own ?? ''
 }
 
-/** A text in pieces: plain text, tags and links. */
-export const segments = text => Array.from(Text.__default.Segments(text), s => ({
-  kind: s.dtor_kind.is_Tag ? 'tag' : s.dtor_kind.is_Link ? 'link' : 'plain', text: fromDafny(s.dtor_text),
-}))
+/** The text of an item in pieces, each with its look: plain, a tag or a link, and its styles. */
+export const pieces = raw => Array.from(Format.__default.Pieces(raw), p => {
+  const kinds = Array.from(p.dtor_kinds, fromDafny), text = fromDafny(p.dtor_text)
+  const href = kinds.find(k => k.startsWith('a:'))?.slice(2) ?? (p.dtor_kind.is_Link ? text : null)
+  return { text, kinds, tag: p.dtor_kind.is_Tag, href }
+})
+
+/** A part of one text for the clipboard. */
+export function copyText(state, id, a, b) {
+  const c = api.CopyText(app(state), num(id), num(a), num(b))
+  return { html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
+}
+
+/** Where the tag that ends at `pos` begins, or null. Positions are in code points. */
+export const tagStart = (text, pos) => option(Text.__default.TagStart(toDafny(text), num(pos)))?.toNumber() ?? null
+
+const tagsOf = new WeakMap()
+let tagsIn = null, allTags = []
+/** All tags, the most used first. */
+export function tags(state) {
+  const items = app(state).dtor_doc.dtor_items
+  if (items === tagsIn) return allTags
+  const seen = new Map()
+  for (const x of items) {
+    let list = tagsOf.get(x)
+    if (!list) {
+      list = [x.dtor_text, x.dtor_note].filter(t => t.length && /[#@]/.test(fromDafny(t)))
+        .flatMap(t => Array.from(Text.__default.TagsIn(t, num(0)), fromDafny))
+      tagsOf.set(x, list)
+    }
+    for (const t of list) {
+      const key = t.toLowerCase(), had = seen.get(key)
+      if (had) had.count++
+      else seen.set(key, { name: t, key, count: 1 })
+    }
+  }
+  tagsIn = items
+  allTags = [...seen.values()].sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : 1))
+  return allTags
+}
 
 export const backupDue = (now, since, declined, every, changed) =>
   api.BackupDue(num(now), num(since), num(declined), num(every), changed)

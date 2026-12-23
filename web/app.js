@@ -6,6 +6,8 @@ import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
 import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
+import { makeFormatBar } from './format.js'
+import { makeSuggestions } from './suggest.js'
 import { $, el, svg } from './dom.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -40,20 +42,26 @@ function target() {
 
 // ----- Drawing -----
 
-function paint(box, text) {
-  const s = fromDafny(text)
-  if (box.shownText === text && box.textContent === s) return
-  const parts = core.segments(text)
+const lookOf = p => [p.tag ? 'tag' : '', p.href ? 'link' : '', ...p.kinds.filter(k => !k.startsWith('a:')).map(k => `f-${k}`)].filter(Boolean).join(' ')
+
+function paint(box, x) {
+  if (box.shown === x.raw && box.textContent === fromDafny(x.text)) return
+  const parts = core.pieces(x.raw).map(p => ({ ...p, look: lookOf(p) }))
   const fits = box.childNodes.length === parts.length && parts.every((p, i) => {
     const n = box.childNodes[i]
-    return n.textContent === p.text && (n.nodeType === 3 ? 'plain' : n.className) === p.kind
+    return n.textContent === p.text && (n.nodeType === 3 ? '' : n.className) === p.look && (n.dataset?.href ?? null) === p.href
   })
   if (!fits) {
     const at = document.activeElement === box ? caretIn(box) : null
-    box.replaceChildren(...parts.map(p => p.kind === 'plain' ? p.text : el('span', { className: p.kind, textContent: p.text })))
+    box.replaceChildren(...parts.map(p => {
+      if (!p.look) return p.text
+      const e = el('span', { className: p.look, textContent: p.text })
+      if (p.href) { e.dataset.href = p.href; e.title = p.href }
+      return e
+    }))
     if (at) setCaret(box, at[1])
   }
-  box.shownText = text
+  box.shown = x.raw
 }
 
 const textBox = label => {
@@ -122,7 +130,7 @@ function draw() {
     fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
     fold.setAttribute('aria-expanded', !x.collapsed)
     const body = row.querySelector('.body')
-    paint(body.firstChild, x.text)
+    paint(body.firstChild, x)
     drawNote(row, body, x, v.cursor)
     if (row !== at) outline.insertBefore(row, at)
     else at = at.nextSibling
@@ -142,7 +150,7 @@ function draw() {
       titleBox.dataset.id = v.title.id
     }
     titleBox.className = v.title.done ? 'done' : ''
-    paint(titleBox.firstChild, v.title.text)
+    paint(titleBox.firstChild, v.title)
     drawNote(titleBox, titleBox, v.title, v.cursor)
     growNotes([titleBox])
   } else { titleBox.replaceChildren(); delete titleBox.dataset.id }
@@ -282,19 +290,27 @@ function typed(box) {
   const s = box.value ?? box.textContent
   const pos = core.toPoints(s, caretIn(box)[1])
   if (box.matches('.note')) state = core.step(state, cmd.setNote(id, s, pos, join))
-  else state = core.step(state, cmd.setText(id, s, pos, join))
+  else {
+    // Styles that were chosen with nothing selected are for what is typed next.
+    const before = shown.title?.id === id ? shown.title : shown.rows.find(r => r.id === id)
+    const grown = before ? core.toPoints(s, s.length) - before.text.length : 0
+    const kinds = next && next.id === id && grown > 0 && pos - grown === next.pos ? next.kinds : []
+    if (!composing) next = null
+    state = core.step(state, cmd.setText(id, s, pos, join && !kinds.length, kinds))
+  }
   const v = core.view(state)
   shown.cursor = v.cursor
   const x = v.title?.id === id ? v.title : v.rows.find(r => r.id === id)
   const old = shown.title?.id === id ? shown.title : shown.rows.find(r => r.id === id)
-  if (x && old) { old.text = x.text; old.note = x.note }
+  if (x && old) { old.text = x.text; old.note = x.note; old.raw = x.raw }
   if (x && box.matches('.text')) {
-    if (!composing) paint(box, x.text)
+    if (!composing) paint(box, x)
     if (box.parentNode === titleBox) pane.title(`${fromDafny(x.text) || 'Untitled'} – Bulletproof`)
   } else growNotes([box.parentNode])
   pane.later()
   calendar.later()
   store.changed(state)
+  suggestTags()
 }
 
 document.addEventListener('input', e => { if (e.target.matches?.('.text, .note')) typed(e.target) })
@@ -430,6 +446,9 @@ document.addEventListener('keydown', e => {
   }
   if (!p && !range) return
   if (mod && !other && !alt) {
+    const kind = shift ? { KeyX: 's', KeyC: 'c', KeyH: format.highlight }[code] : { KeyB: 'b', KeyI: 'i', KeyU: 'u' }[code]
+    if (kind) return done(() => style(kind))
+    if (code === 'KeyK' && !shift) return done(linkDialog)
     if (key === 'Enter' && !shift) return done(actions.toggleDone)
     if (key === 'Backspace' && shift) return done(actions.delete)
     if (key === 'ArrowUp' && !shift) return done(() => actions.fold(true))
@@ -482,6 +501,140 @@ document.addEventListener('keydown', e => {
   }
 })
 
+// ----- Formatting -----
+
+let next = null // styles for what is typed next, at a place in a text
+
+/** The texts that are selected, as [id, from, to, box], or null. */
+function selectedText() {
+  const p = pageCursor()
+  return p && p.field === 'text' && p.a !== p.b ? p : null
+}
+
+function style(kind) {
+  const c = shown.cursor
+  if (c && 'anchor' in c) return run(cmd.styleRun(c.anchor, c.head, kind))
+  const p = selectedText()
+  if (p) {
+    run(cmd.style(p.id, p.from, p.pos, kind))
+    selectIn(p.id, p.a, p.b)
+    return
+  }
+  const at = pageCursor()
+  if (!at || at.field === 'note' || kind.startsWith('a:')) return
+  const kinds = next && next.id === at.id && next.pos === at.pos ? next.kinds : []
+  next = { id: at.id, pos: at.pos, kinds: kinds.includes(kind) ? kinds.filter(k => k !== kind) : [...kinds, kind] }
+}
+
+function selectIn(id, a, b) {
+  const box = boxOf(id)
+  if (!box) return
+  const spot = units => {
+    const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+    let node = null, n = units
+    while (walk.nextNode()) { node = walk.currentNode; if (n <= node.length) break; n -= node.length }
+    return node ? [node, Math.min(n, node.length)] : [box, 0]
+  }
+  getSelection().setBaseAndExtent(...spot(a), ...spot(b))
+}
+
+function linkDialog() {
+  let p = selectedText()
+  if (!p) {
+    // Without a selection, this is about the link or the word at the cursor.
+    const at = pageCursor()
+    if (!at || at.field === 'note') return
+    const text = at.box.textContent
+    let from = 0, to = 0, i = 0
+    for (const x of at.box.childNodes) {
+      if (x.dataset?.href && i <= at.b && at.b <= i + x.textContent.length) { from = i; to = i + x.textContent.length }
+      i += x.textContent.length
+    }
+    if (from === to) {
+      from = text.slice(0, at.b).search(/\S*$/)
+      to = at.b + text.slice(at.b).match(/^\S*/)[0].length
+    }
+    if (from === to) return
+    p = { id: at.id, a: from, b: to, from: core.toPoints(text, from), pos: core.toPoints(text, to), box: at.box }
+  }
+  let i = 0, had = ''
+  for (const x of p.box.childNodes) {
+    if (x.dataset?.href && i < p.b && p.a < i + x.textContent.length) had = x.dataset.href
+    i += x.textContent.length
+  }
+  const input = el('input', { type: 'url', className: 'linkbox', value: had, placeholder: 'https://', ariaLabel: 'Address' })
+  const set = kind => { run(cmd.style(p.id, p.from, p.pos, 'a:')); if (kind) run(cmd.style(p.id, p.from, p.pos, kind)); selectIn(p.id, p.a, p.b) }
+  const save = () => {
+    const v = input.value.trim().replace(/\s/g, '%20')
+    set(!v ? '' : `a:${/^(https?:\/\/|mailto:)/.test(v) ? v : v.includes('@') && !v.includes('/') ? `mailto:${v}` : `https://${v}`}`)
+  }
+  input.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('dialog').close(); save() } }
+  ask('Link', input, [...(had ? [['Remove link', () => set('')]] : []), ['Cancel'], ['Save', save, true]])
+  input.focus()
+  input.select()
+}
+
+const format = makeFormatBar({
+  apply: style,
+  link: linkDialog,
+  /** Whether everything that is selected has a style. */
+  has(kind) {
+    const c = shown.cursor
+    if (c && 'anchor' in c) {
+      const all = [...selectedRows(shown)].map(id => rows.get(id).querySelector('.text')).filter(b => b.textContent)
+      return all.length > 0 && all.every(b => [...b.childNodes].every(n => n.classList?.contains(`f-${kind}`)))
+    }
+    const p = selectedText()
+    if (!p) return false
+    let i = 0
+    return [...p.box.childNodes].every(n => {
+      const from = i
+      i += n.textContent.length
+      return i <= p.a || from >= p.b || (kind === 'link' ? !!n.dataset?.href : !!n.classList?.contains(`f-${kind}`))
+    })
+  },
+  where() {
+    const c = shown.cursor
+    if (c && 'anchor' in c) return rows.get(c.head)?.getBoundingClientRect() ?? null
+    return selectedText() ? getSelection().getRangeAt(0).getBoundingClientRect() : null
+  },
+})
+let formatWait = 0
+function offerFormat() {
+  clearTimeout(formatWait)
+  formatWait = setTimeout(() => {
+    const some = !$('dialog').open && $('menu').hidden && !sweep && (selectedText() || (shown.cursor && 'anchor' in shown.cursor && document.activeElement === outline))
+    if (some) format.show()
+    else format.hide()
+  }, 120)
+}
+document.addEventListener('selectionchange', () => { offerFormat(); if (suggest.open) suggestTags() })
+document.addEventListener('pointerup', offerFormat)
+addEventListener('scroll', () => { format.hide(); offerFormat(); suggest.hide() }, { passive: true })
+
+// ----- Tags -----
+
+const suggest = makeSuggestions()
+
+/** Suggests tags that go on from what is typed before the cursor. */
+function suggestTags() {
+  const box = document.activeElement, inSearch = box === $('search')
+  if (!inSearch && !box?.matches?.('.text')) return suggest.hide()
+  const text = inSearch ? box.value : box.textContent
+  const [a, b] = inSearch ? [box.selectionStart, box.selectionEnd] : caretIn(box)
+  const from = a === b ? core.tagStart(text, core.toPoints(text, b)) : null
+  if (from === null) return suggest.hide()
+  const start = core.toUnits(text, from), typed = text.slice(start, b).toLowerCase()
+  const list = core.tags(state).filter(t => t.key.startsWith(typed) && t.key !== typed).slice(0, 8)
+  let at = box.getBoundingClientRect()
+  if (!inSearch) at = getSelection().getRangeAt(0).getClientRects()[0] ?? at
+  suggest.show(list.map(t => ({ label: t.name, detail: String(t.count) })), at, t => {
+    const rest = text.slice(b).replace(/^ /, ''), done = `${text.slice(0, start)}${t.label} `
+    if (inSearch) { box.value = done.trimEnd() + (rest ? ` ${rest}` : ''); search() }
+    else run(cmd.setText(idOf(box), done + rest, core.toPoints(done, done.length), false))
+  })
+}
+
 // ----- Clipboard -----
 
 const OWN = 'application/x-bulletproof'
@@ -493,7 +646,16 @@ let pastedClip = null
 function copyOut(e, cut) {
   if (e.target.closest?.('#search, .pane') || $('dialog').open) return
   const p = pageCursor()
-  if (p ? p.a !== p.b : !(shown.cursor && 'anchor' in shown.cursor)) return // text is selected
+  if (p && p.a !== p.b) {
+    if (p.field === 'note') return
+    const part = core.copyText(state, p.id, p.from, p.pos)
+    e.preventDefault()
+    e.clipboardData.setData('text/plain', part.plain)
+    e.clipboardData.setData('text/html', part.html)
+    if (cut) run(cmd.setText(p.id, p.box.textContent.slice(0, p.a) + p.box.textContent.slice(p.b), p.from, false))
+    return
+  }
+  if (!p && !(shown.cursor && 'anchor' in shown.cursor)) return
   const t = p ? [p.id, p.id] : target()
   const clip = core.copy(state, ...t, cut)
   if (!clip) return
@@ -517,6 +679,10 @@ document.addEventListener('paste', e => {
   if (parts[0] && parts[0] === cutClip) { pastedClip = cutClip; cutClip = null }
   try {
     const p = pageCursor()
+    // An address that is pasted over a text becomes its link.
+    if (p && p.a !== p.b && /^(https?:\/\/|mailto:)\S+$/.test(parts[2].trim()) && !/^https?:\/\/\S+$/.test(p.box.textContent.slice(p.a, p.b))) {
+      return style(`a:${parts[2].trim()}`)
+    }
     if (p) return run(cmd.paste(p.id, p.from, p.pos, ...parts))
     if (!shown.cursor) state = core.step(state, cmd.addLast())
     const c = core.getCursor(state)
@@ -625,9 +791,9 @@ document.addEventListener('click', e => {
   if (dots) return rowMenu(idOf(dots), dots)
   if (!e.shiftKey && getSelection().isCollapsed) {
     const link = e.target.closest('.text .link')
-    if (link) return void open(link.textContent, '_blank', 'noopener,noreferrer')
+    if (link) return void open(link.dataset.href, '_blank', 'noopener,noreferrer')
     const tag = e.target.closest('.text .tag')
-    if (tag) { $('search').value = tag.textContent; return search() }
+    if (tag) { $('search').value = shown.query.toLowerCase() === tag.textContent.toLowerCase() ? '' : tag.textContent; return search() }
   }
   if (pane.clicked(e.target)) return
   const act = e.target.closest('#touchbar button')
@@ -647,6 +813,7 @@ function search() {
   run(cmd.search($('search').value), { focus: false })
 }
 $('search').addEventListener('input', () => {
+  suggestTags()
   clearTimeout(searchWait)
   searchWait = setTimeout(search, core.count(state) > 3000 ? 250 : 60)
 })
@@ -760,6 +927,8 @@ function showHelp() {
     ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
     ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
     ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'],
+    ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
+    ['Highlight', keys('Ctrl+Shift+H', '⌘⇧H')], ['Link', keys('Ctrl+K', '⌘K')], ['Tag, person', '#, @'],
     ['Track time, or pause', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]

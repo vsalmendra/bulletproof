@@ -25,7 +25,7 @@ if (!generated.includes(header)) throw new Error('The output of Dafny has change
 writeFileSync(at('dist/generated.js'),
   "import BigNumber from './bignumber.js'\n" +
   generated.replace(header, '') +
-  '\nexport { _dafny, BigNumber, Base, Text, Outline, Edits, Opml, Paste, App, Entries, Timer, Dates, Calendar }\n')
+  '\nexport { _dafny, BigNumber, Base, Text, Outline, Edits, Opml, Paste, App, Entries, Timer, Dates, Calendar, Format }\n')
 
 cpSync(at('web'), at('dist'), { recursive: true })
 cpSync(at('node_modules/bignumber.js/bignumber.mjs'), at('dist/bignumber.js'))

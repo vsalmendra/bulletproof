@@ -8,6 +8,7 @@ module Paste {
   import opened Outline
   import opened Markup
   import Opml
+  import Format
 
   // ----- From indentation to nesting -----
 
@@ -309,7 +310,7 @@ module Paste {
 
   // What has been read so far. `cur` tells whether an item is being read.
   datatype Html = Html(
-    rows: Stack<Item>, cur: bool, indent: nat, text: Stack<string>, note: Stack<string>,
+    rows: Stack<Item>, cur: bool, indent: nat, text: Format.Rich, note: Stack<string>,
     done: bool, inItem: bool, inNote: bool, lists: nat, skip: string, listed: bool)
 
   function LowerName(s: string): string { seq(|s|, i requires 0 <= i < |s| => if 'A' <= s[i] <= 'Z' then Lower(s[i]) else s[i]) }
@@ -330,11 +331,11 @@ module Paste {
     requires Clean(h.rows.Seq())
     ensures Clean(r.rows.Seq()) && !r.cur
   {
-    var text := Trim(ToText(Collapse(Concat(h.text.Seq()))));
+    var (text, marks) := Format.Finish(h.text);
     var note := Trim(ToNote(Concat(h.note.Seq())));
     var rows := if h.cur && (text != "" || note != "")
-                then Push(h.rows, Item(0, h.indent, text, note, h.done, false, [])) else h.rows;
-    h.(rows := rows, cur := false, text := Empty, note := Empty, done := false, inItem := false, inNote := false)
+                then Push(h.rows, Format.WithMarks(Item(0, h.indent, text, note, h.done, false, []), marks)) else h.rows;
+    h.(rows := rows, cur := false, text := Format.Next(h.text), note := Empty, done := false, inItem := false, inNote := false)
   }
 
   function Begin(h: Html, indent: nat, inItem: bool): (r: Html)
@@ -351,7 +352,7 @@ module Paste {
     var h' := if h.cur then h else if AllBlank(t) then h else Begin(h, if h.lists > 0 then h.lists - 1 else 0, false);
     if !h'.cur then h'
     else if h'.inNote then h'.(note := Push(h'.note, Collapse(t)))
-    else h'.(text := Push(h'.text, t))
+    else h'.(text := Format.Write(h'.text, t))
   }
 
   // A paragraph starts or ends. Inside a list item that already has a text,
@@ -363,7 +364,7 @@ module Paste {
     if !h.cur then h
     else if !h.inItem then Flush(h)
     else if h.inNote then h.(note := Push(h.note, "\n"))
-    else if AllBlank(Concat(h.text.Seq())) then h
+    else if AllBlank(Concat(h.text.parts.Seq())) then h
     else h.(inNote := true)
   }
 
@@ -407,12 +408,14 @@ module Paste {
         else if name == "p" && Has(Opml.Attr(attrs, "style"), "mso-list:l") then
           Begin(h, WordLevel(Opml.Attr(attrs, "style")), true).(listed := true)
         else if BlockTag(name) then Break(h)
+        else if Format.StyleTag(name) && !closed then h.(text := Format.OpenTag(h.text, name, attrs))
         else h
       case Stop(tag) =>
         var name := LowerName(tag);
         if name == "ul" || name == "ol" then Flush(h).(lists := if h.lists > 0 then h.lists - 1 else 0)
         else if name == "li" then Flush(h)
         else if BlockTag(name) then Break(h)
+        else if Format.StyleTag(name) then h.(text := Format.CloseTag(h.text, name))
         else h
   }
 
@@ -426,13 +429,13 @@ module Paste {
 
   // ----- Choosing -----
 
-  datatype Pasted = Nothing | Inline(text: string) | Rows(items: seq<Item>)
+  datatype Pasted = Nothing | Inline(text: string, marks: seq<Format.Mark>) | Rows(items: seq<Item>)
 
   ghost predicate GoodPaste(p: Pasted)
   {
     match p
     case Nothing => true
-    case Inline(t) => CleanText(t)
+    case Inline(t, m) => CleanText(t) && Format.Good(m)
     case Rows(items) => |items| > 0 && Loose(items, 0) && Clean(items)
   }
 
@@ -463,9 +466,11 @@ module Paste {
       else
         var single := LineEnd(plain, a) >= SkipBlankBack(plain, a, |plain|);
         var none: Stack<Item> := Empty;
-        if single && a < |plain| then Inline(ToText(plain[a..SkipBlankBack(plain, a, |plain|)]))
+        var h := HtmlFrom(html, 0, Html(none, false, 0, Format.NoText(), Empty, false, false, false, 0, "", false));
+        if single && a < |plain| then
+          var t := ToText(plain[a..SkipBlankBack(plain, a, |plain|)]);
+          Inline(t, if h.rows.Push? && h.rows.top.text == t then Format.MarksOf(h.rows.top) else [])
         else
-          var h := HtmlFrom(html, 0, Html(none, false, 0, Empty, Empty, false, false, false, 0, "", false));
           if html != "" && h.rows.Push? && (h.listed || a == |plain|) then AsRows(h.rows.Seq())
           else AsRows(PlainRows(plain, 0, none).Seq())
   }
@@ -512,7 +517,7 @@ module Paste {
     var here := s[i].depth;
     (if i == 0 || here >= before then "<ul>"
      else "</li>" + Repeat(before - here - 1, "</ul></li>"))
-    + "<li>" + Escape(s[i].text)
+    + "<li>" + Format.ToHtml(s[i])
     + (if s[i].note == "" then "" else "<br><span class=\"note\">" + NoteHtml(s[i].note, 0) + "</span>")
   }
 

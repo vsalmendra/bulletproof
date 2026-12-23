@@ -103,7 +103,7 @@ test('search ignores case in many alphabets and shows the way to a match', () =>
 })
 
 test('links and tags', () => {
-  assert.deepEqual(core.segments(core.toDafny('See https://a.b/c?d=1. #tag, (@me) a#b http://')).map(s => s.kind + ':' + s.text),
+  assert.deepEqual(core.pieces(core.view(paste('See https://a.b/c?d=1. #tag, (@me) a#b http://')).rows[0].raw).map(p => (p.tag ? 'tag:' : p.href ? 'link:' : 'plain:') + p.text),
     ['plain:See ', 'link:https://a.b/c?d=1', 'plain:. ', 'tag:#tag', 'plain:, (', 'tag:@me', 'plain:) a#b http://'])
 })
 
@@ -197,4 +197,59 @@ test('pages of days', () => {
   s = core.step(s, cmd.zoomTo(core.view(s).crumbs[0].id))
   s = core.step(s, cmd.zoomTo(core.view(s).title.id))
   assert.deepEqual(core.view(s).rows.filter(r => r.level === 0).map(r => core.fromDafny(r.text)), ['2025-12-13', '2025-12-14', '2025-12-15'])
+})
+
+const looks = (s, i = 0) => core.pieces(core.view(s).rows[i].raw).map(p => p.kinds.length ? `${p.text}<${p.kinds.toSorted().join(',')}>` : p.text).join('|')
+
+test('styles move along with the text', () => {
+  let s = core.step(core.fresh(), cmd.setText(0, 'one two three', 13, false))
+  s = core.step(s, cmd.style(0, 4, 7, 'b'))
+  s = core.step(s, cmd.style(0, 6, 13, 'bg-yellow'))
+  assert.equal(looks(s), 'one |tw<b>|o<b,bg-yellow>| three<bg-yellow>')
+  const styled = s
+  // Typing inside, before and at the end of a style, and deleting.
+  assert.equal(looks(core.step(s, cmd.setText(0, 'one twwo three', 7, false))), 'one |tww<b>|o<b,bg-yellow>| three<bg-yellow>')
+  assert.equal(looks(core.step(s, cmd.setText(0, 'one Xtwo three', 5, false))), 'one X|tw<b>|o<b,bg-yellow>| three<bg-yellow>')
+  assert.equal(looks(core.step(s, cmd.setText(0, 'o three', 1, false))), 'o| three<bg-yellow>')
+  assert.equal(looks(core.step(s, cmd.setText(0, 'one two three!', 14, false, ['bg-yellow', 'i']))), 'one |tw<b>|o<b,bg-yellow>| three<bg-yellow>|!<i>')
+  // Splitting and joining.
+  s = core.step(s, cmd.enter(0, 5, 5))
+  assert.equal(looks(s), 'one |t<b>')
+  assert.equal(looks(s, 1), 'w<b>|o<b,bg-yellow>| three<bg-yellow>')
+  s = core.step(s, cmd.backspace(core.view(s).rows[1].id))
+  assert.equal(looks(s), looks(styled))
+  // Taking styles away: one, one group, all.
+  assert.equal(looks(core.step(s, cmd.style(core.view(s).rows[0].id, 4, 7, 'b'))), 'one two| three<bg-yellow>'.replace('two|', 'tw|o<bg-yellow>|').replace('|o<bg-yellow>| three<bg-yellow>', '|o three<bg-yellow>'))
+  assert.equal(looks(core.step(s, cmd.style(core.view(s).rows[0].id, 0, 13, 'bg-'))), 'one |two<b>| three')
+  assert.equal(looks(core.step(s, cmd.style(core.view(s).rows[0].id, 0, 13, ''))), 'one two three')
+  // A backup, and the clipboard.
+  assert.equal(looks(core.load(core.save(styled))), looks(styled))
+  const clip = core.copy(styled, 0, 0)
+  assert.equal(looks(paste(clip.plain, '', clip.own)), looks(styled))
+  assert.equal(looks(paste('x\ny', clip.html)), looks(styled))
+  assert.equal(clip.plain, '- one two three\n')
+  const part = core.copyText(styled, 0, 5, 8)
+  assert.deepEqual([part.plain, looks(paste(part.plain, part.html))], ['wo ', 'w<b>|o<b,bg-yellow>'])
+})
+
+test('styles from other applications', () => {
+  const html = t => looks(paste('x\ny', `<ul><li>${t}</li><li>y</li></ul>`))
+  assert.equal(html('a <b>b  <i>c</i></b> d <strong> e</strong>'), 'a |b <b>|c<b,i>| d |e<b>')
+  assert.equal(html('<a href="https://a.b/?x=1&amp;y=2">site</a> <a href="javascript:alert(1)">bad</a>'), 'site<a:https://a.b/?x=1&y=2>| bad')
+  assert.equal(html('<b style="font-weight:normal"><span style="font-weight:700;font-style:italic">x</span> y</b>'), 'x<b,i>| y')
+  assert.equal(html('<mark>x</mark><code>y</code>'), 'x<bg-yellow>|y<c>')
+  const workflowy = '<?xml version="1.0"?><opml version="2.0"><body><outline text="a &lt;b&gt;bold&lt;/b&gt; &lt;span class=&quot;colored bc-sky&quot;&gt;sky&lt;/span&gt; 1 &amp;lt; 2" /></body></opml>'
+  assert.equal(looks(paste(workflowy)), 'a |bold<b>| |sky<bg-blue>| 1 < 2')
+  // Our own backups are read literally.
+  const s = core.step(core.fresh(), cmd.setText(0, '<b>not bold</b>', 0, false))
+  assert.equal(looks(core.load(core.save(s))), '<b>not bold</b>')
+})
+
+test('tags are found as a whole', () => {
+  const s = core.step(paste('a #art\nb #article\nc #Art, @anna\nd art'), cmd.setCursor(null))
+  const find = q => show(core.step(s, cmd.search(q)))
+  assert.deepEqual(find('#art'), ['a #art', 'c #Art, @anna'])
+  assert.deepEqual(find('art').length, 4)
+  assert.deepEqual(core.tags(s).map(t => [t.name, t.count]), [['#art', 2], ['#article', 1], ['@anna', 1]])
+  assert.deepEqual([core.tagStart('a #ar', 5), core.tagStart('a#ar', 4), core.tagStart('#', 1), core.tagStart('a ', 2)], [2, null, 0, null])
 })

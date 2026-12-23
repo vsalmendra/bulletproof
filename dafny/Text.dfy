@@ -167,7 +167,46 @@ module Text {
   // Every word has to occur in the text or in the note.
   predicate Matches(text: string, note: string, words: seq<string>)
   {
-    forall w :: w in words ==> Contains(text, w) || Contains(note, w)
+    forall w :: w in words ==> Finds(text, w) || Finds(note, w)
+  }
+
+  // A tag is found as a whole, so that #art does not find #article. Other
+  // words can be a part of a word.
+  predicate Finds(s: string, w: string)
+  {
+    if |w| > 1 && (w[0] == '#' || w[0] == '@') && TagEnd(w, 1) == |w| then HasTag(s, w, 0) else Contains(s, w)
+  }
+
+  predicate HasTag(s: string, w: string, i: nat)
+    requires i <= |s|
+    decreases |s| - i
+  {
+    i < |s| && ((TagAt(s, i) && TagEnd(s, i + 1) == i + |w| && MatchAt(s, i, w)) || HasTag(s, w, i + 1))
+  }
+
+  // Whether a tag starts at position i.
+  predicate TagAt(s: string, i: nat)
+    requires i < |s|
+  {
+    (s[i] == '#' || s[i] == '@') && (i == 0 || !TagChar(s[i - 1])) && TagEnd(s, i + 1) > i + 1
+  }
+
+  // The tags in a text, in order.
+  function TagsIn(s: string, i: nat): seq<string>
+    requires i <= |s|
+    decreases |s| - i
+  {
+    if i == |s| then [] else (if TagAt(s, i) then [s[i..TagEnd(s, i + 1)]] else []) + TagsIn(s, i + 1)
+  }
+
+  // Where the tag that is being typed at the cursor begins.
+  function TagStart(s: string, at: nat): Option<nat>
+    requires at <= |s|
+    decreases at
+  {
+    if at == 0 then None
+    else if s[at - 1] == '#' || s[at - 1] == '@' then (if at == 1 || !TagChar(s[at - 2]) then Some(at - 1) else None)
+    else if TagChar(s[at - 1]) then TagStart(s, at - 1) else None
   }
 
   // ----- Links and tags -----
