@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="description" content="An outliner that keeps your data in your browser.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Bulletproof</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="bar">
+  <nav id="crumbs" aria-label="Location"></nav>
+  <div id="searchbox">
+    <input id="search" type="search" placeholder="Search" aria-label="Search" autocomplete="off" spellcheck="false">
+  </div>
+  <button id="completed" type="button" >Hide done</button>
+  <button id="more" type="button" aria-haspopup="menu" aria-label="Menu">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"/></svg>
+  </button>
+</header>
+
+<div id="notices" role="status" aria-live="polite"></div>
+
+<main id="page">
+  <div id="title" hidden></div>
+  <div id="outline" tabindex="-1" role="list" aria-label="Outline"></div>
+  <p id="empty" hidden></p>
+  <button id="add" type="button" aria-label="Add an item">+</button>
+</main>
+
+<div id="touchbar" role="toolbar" aria-label="Edit item">
+  <button type="button" data-do="outdent" aria-label="Outdent"><svg viewBox="0 0 20 20"><path d="M3 4h14M9 8h8M9 12h8M3 16h14M6 7.5 3.5 10 6 12.5"/></svg></button>
+  <button type="button" data-do="indent" aria-label="Indent"><svg viewBox="0 0 20 20"><path d="M3 4h14M9 8h8M9 12h8M3 16h14M3.5 7.5 6 10 3.5 12.5"/></svg></button>
+  <button type="button" data-do="moveUp" aria-label="Move up"><svg viewBox="0 0 20 20"><path d="M10 16V4M5 9l5-5 5 5"/></svg></button>
+  <button type="button" data-do="moveDown" aria-label="Move down"><svg viewBox="0 0 20 20"><path d="M10 4v12M5 11l5 5 5-5"/></svg></button>
+  <button type="button" data-do="toggleDone" aria-label="Complete"><svg viewBox="0 0 20 20"><path d="M4 10.5 8 14.5 16 6"/></svg></button>
+  <button type="button" data-do="note" aria-label="Note"><svg viewBox="0 0 20 20"><path d="M4 5h12M4 9h12M4 13h7"/></svg></button>
+  <button type="button" data-do="undo" aria-label="Undo"><svg viewBox="0 0 20 20"><path d="M7 4 3.5 7.5 7 11M4 7.5h8a4 4 0 0 1 0 8H8"/></svg></button>
+</div>
+
+<div id="menu" role="menu" hidden></div>
+<dialog id="dialog"></dialog>
+<input id="file" type="file" accept=".opml,.xml,.txt" hidden aria-hidden="true" tabindex="-1">
+<noscript>Bulletproof needs JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
