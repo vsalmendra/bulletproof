@@ -5,7 +5,8 @@
 // and then `checkpoint 7.json` with everything up to change 7. Each file has
 // the id of the file with the next change. Google accepts an id once, so only
 // one device can write the next change. The others read it first, and then try
-// the one after it.
+// the one after it. In case Google ever accepts an id from two devices at the
+// same moment, each device reads the files again that it just wrote or read.
 import * as log from './log.js'
 import { DriveError, makeDrive, signIn } from './google.js'
 
@@ -70,7 +71,7 @@ export function makeSync(data, flush, changed) {
     const files = (await drive.list(`'${folder}' in parents and trashed=false`)).map(parse).filter(Boolean)
     const now = Math.max(0, ...files.map(f => f.at)) // the clock here may be wrong
     for (const f of files) f.age = now - f.at
-    const want = log.toRead(files, state.n)
+    const want = log.toRead(files, state.n), twice = log.twice(files)
     if (want.top > state.n && want.enough) {
       const found = [], todo = [...want.files]
       await Promise.all(Array.from({ length: 10 }, async () => {
@@ -83,10 +84,31 @@ export function makeSync(data, flush, changed) {
       const last = found.find(f => f.n === want.top)
       await data.take(found.map(f => f.versions), { n: last.n, next: last.next })
     } else if (want.top > state.n) throw new DriveError('missing', 'Files are missing in the folder on Google Drive.')
+    // If two files have the same number, this device may have read only one.
+    for (const f of twice) {
+      const file = await drive.read(f.id)
+      if (file) await data.take([check(file).versions], {})
+    }
     const checkpoint = Math.max(0, ...files.filter(f => f.whole).map(f => f.n))
     await data.set({ ...await data.state(), checkpoint })
     looked = Date.now()
     return files
+  }
+
+  /** Reads the files of the last round again. If one has other content now, two
+      devices wrote it at the same moment. Then this one goes on from what is
+      there, and what it wrote itself is written once more. */
+  async function recheck() {
+    const { recheck = [] } = await data.state()
+    for (const { id, key, up } of recheck) {
+      const file = await drive.read(id)
+      if (!file || file.key === key) continue
+      check(file)
+      if (up !== undefined) await data.sent({ up })
+      await data.take([file.versions], { n: file.n, next: file.next })
+      break // what came after it is read again
+    }
+    if (recheck.length) await data.sent({ recheck: [] })
   }
 
   /** Follows the files from one to the next. */
@@ -95,7 +117,10 @@ export function makeSync(data, flush, changed) {
       const state = await data.state(), file = await drive.read(state.next)
       if (!file) return
       check(file)
-      await data.take([file.versions], { n: file.n, next: file.next, versions: (state.versions ?? 0) + file.versions.length })
+      await data.take([file.versions], {
+        n: file.n, next: file.next, versions: (state.versions ?? 0) + file.versions.length,
+        recheck: [...state.recheck ?? [], ...file.key ? [{ id: state.next, key: file.key }] : []].slice(-20),
+      })
     }
   }
 
@@ -106,16 +131,19 @@ export function makeSync(data, flush, changed) {
         if (state.up !== upTo) await data.sent({ up: upTo })
         return
       }
-      const n = state.n + 1, next = await drive.newName()
+      const n = state.n + 1, next = await drive.newName(), key = await drive.newName()
       try {
-        await drive.write({ id: state.next, name: `change ${n}.json`, parents: [state.folder] }, { format: FORMAT, n, next, versions })
+        await drive.write({ id: state.next, name: `change ${n}.json`, parents: [state.folder] }, { format: FORMAT, n, next, key, versions })
       } catch (e) {
         if (e.kind !== 'taken') throw e
         await pull()
         if ((await data.state()).next === state.next) throw new DriveError('missing', 'A file on Google Drive is missing.')
         continue
       }
-      await data.sent({ n, next, up: upTo, versions: (state.versions ?? 0) + versions.length })
+      await data.sent({
+        n, next, up: upTo, versions: (state.versions ?? 0) + versions.length,
+        recheck: [...state.recheck ?? [], { id: state.next, key, up: state.up ?? null }].slice(-20),
+      })
     }
   }
 
@@ -141,7 +169,8 @@ export function makeSync(data, flush, changed) {
     let files = []
     await flush()
     if (Date.now() - looked > DAY) files = await look()
-    else await pull()
+    await recheck()
+    await pull()
     await push()
     share({ state: 'saved', at: Date.now(), message: '' })
     await tidy(files)

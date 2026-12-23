@@ -1,7 +1,7 @@
 // The bridge to the log of changes, which is generated from Dafny. It only
 // converts values: between versions of bullets there and plain objects, which
 // can be stored in the browser and written as JSON.
-import { _dafny, BigNumber, Base, Outline, Versions, History, Sync } from './generated.js'
+import { _dafny, BigNumber, Base, Outline, Versions, History, Sync, Undo } from './generated.js'
 import { toDafny, fromDafny } from './core.js'
 
 const L = History.__default
@@ -59,8 +59,6 @@ export const save = (log, items) => { const [next, change] = L.Save(log, items);
 /** The log with the changes of others and then this tab's own. */
 export const yieldTo = (log, others, mine) => { const [next, change] = L.Yield(log, others, mine); return { log: next, change } }
 export const open = log => { const [next, items] = L.Open(log); return { log: next, items } }
-/** What is stored, for a page that shows the items of another log. */
-export const behind = (stored, shown) => L.Behind(stored, shown)
 /** The newest version of a bullet as a plain object, or null. */
 export function find(log, id) {
   const t = log.dtor_table, i = Versions.__default.FindVer(t, uid(id))
@@ -68,10 +66,34 @@ export function find(log, id) {
 }
 /** The number in `to` of the item that has the number `id` in `from`, or null. */
 export const again = (from, to, id) => { const r = L.Again(from, to, num(id)); return r.is_Some ? r.dtor_value.toNumber() : null }
+/** The number of the item with a lasting name, or null. */
+export function numberOf(log, id) {
+  const a = log.dtor_names.find(a => a.dtor_uid.dtor_tab === id[0] && a.dtor_uid.dtor_k === id[1])
+  return a ? a.dtor_id.toNumber() : null
+}
 
 export const checkpointDue = (changes, versions, size) => L.CheckpointDue(num(changes), num(versions), num(size))
 export const follows = (head, first) => L.Follows(num(head), num(first))
 export const purgeUpTo = (older, newer) => L.PurgeUpTo(num(older), num(newer)).toNumber()
+
+// ----- Undo -----
+
+const U = Undo.__default
+/** What a change did to a log that does not have it yet. */
+export const stepOf = (log, change) => U.StepOf(log.dtor_table, change)
+/** Two steps that count as one. */
+export const both = (a, b) => U.Both(a, b)
+/** The change that takes a step back, or that does it again. */
+export const takeBack = (log, step, again) => U.TakeBack(log.dtor_table, again ? list(Array.from(step, U.Turned)) : step, log.dtor_tab)
+export const writeStep = step => Array.from(step, e => [toPlain(e.dtor_was), toPlain(e.dtor_now)])
+/** A step that comes from storage, or null if it is damaged. */
+export function readStep(plain) {
+  try {
+    const was = read(plain.map(e => e[0])), now = read(plain.map(e => e[1]))
+    if (!was || !now || plain.some(([a, b]) => `${a.id}` !== `${b.id}`)) return null
+    return list(Array.from(was, (w, i) => Undo.Edit.create_Edit(w, now[i])))
+  } catch (e) { console.error(e); return null }
+}
 
 // ----- Files on Google Drive -----
 
@@ -89,3 +111,8 @@ export function toRead(files, have) {
 }
 /** Files that are not needed any more, at most `max`. */
 export const toRemove = (files, minAge, max) => named(files, S.ToRemove(toFiles(files), num(minAge), num(max)))
+/** Files with a number that another file has too. */
+export const twice = files => {
+  const r = new Set(Array.from(S.Twice(toFiles(files)), n => n.toNumber()))
+  return files.filter(f => !f.whole && r.has(f.n))
+}

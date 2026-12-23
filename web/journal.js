@@ -5,12 +5,15 @@
 // `changes` has the changes by number, each with the new versions of the
 // bullets that it touched. `checkpoints` has whole outlines, by the number of
 // the last change that is in them. Entries are added and removed, and never
-// changed. `drive` has one entry, about what is on Google Drive.
+// changed. `drive` has an entry about what is on Google Drive, and the undo
+// history of each tab.
 import * as log from './log.js'
 
 const NAME = 'bulletproof'
 const TAIL = 'bulletproof.tail.'
 const STATE = 'state'
+const STEPS = 'bulletproof.steps' // the last steps, if the page closed before they were stored
+const MAX = 200 // steps that can be undone
 
 const result = r => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error) })
 const finished = t => new Promise((yes, no) => {
@@ -35,7 +38,8 @@ function newTab() {
   return (a % 0x200000) * 0x100000000 + b
 }
 
-/** What `page` has to offer: `items()`, the outline as it is now, and
+/** What `page` has to offer: `changes()`, what happened since the last call, as
+    pairs of a kind and the outline after it, the last one being as it is now;
     `show(items, again)`, which shows another version of it at once. `again`
     gives the new number of an item. `quiet()` waits until that disturbs
     nothing. `seen(plain, find)` is asked whether a change by another tab only
@@ -45,8 +49,11 @@ export function makeJournal(page) {
   const tab = newTab()
   let db = null
   let stored = log.start(tab) // what is in the database, as far as this tab knows
+  let shown = stored // the same with what this page changed since then
+  let out = null // the change between them, or null
   let head = 0 // the last change in `stored`
-  let flying = null // the change that is being stored now, and the log with it
+  let flying = null // the change that is being stored now
+  let flyingSteps = [] // and the steps of the undo history
   let changes = 0, versions = 0, size = 0 // since the last checkpoint, and in all
   let queue = Promise.resolve()
   let others = null
@@ -75,18 +82,121 @@ export function makeJournal(page) {
   const count = list => { for (const c of list) { changes++; versions += c.versions.length } }
   const readAll = list => log.join(list.map(c => log.read(c.versions)).filter(Boolean))
 
+  // ----- Undo -----
+
+  // What each command changed. Those from `at` on were undone. The page has its
+  // own history, which is faster, for as long as nothing else changes the
+  // outline. `at` moves along with it.
+  let steps = [], at = 0
+  let session = null // the name of the history in the database
+  let touched = new Set() // the steps that are not stored yet
+  let turns = 0 // counts all changes to the history
+  let number = 0 // of the first step, because old ones are dropped
+
+  function remember(kind, step) {
+    turns++
+    if (kind === 'undo') at = Math.max(0, at - 1)
+    else if (kind === 'redo') at = Math.min(steps.length, at + 1)
+    else if (kind === 'step') {
+      steps.length = at
+      steps.push(step)
+      at++
+      touched.add(number + at - 1)
+      if (steps.length > MAX) { steps.shift(); at--; number++ }
+    } else if (kind === 'more' && at) {
+      steps.length = at
+      steps[at - 1] = log.both(steps[at - 1], step)
+      touched.add(number + at - 1)
+    }
+  }
+
+  const add = change => { if (change.length) out = out ? log.join([out, change]) : change }
+  /** Takes over what happened on the page. */
+  function note() {
+    for (const [kind, items] of page.changes()) {
+      const next = log.save(shown, items)
+      remember(kind, log.stepOf(shown, next.change))
+      add(next.change)
+      shown = next.log
+    }
+  }
+
+  /** Takes the last step back, or does it again. For when the page has no
+      history of its own, after it was opened or something else changed the
+      outline. Gives the number of an item that changed, or null. */
+  function takeBack(again) {
+    note()
+    while (again ? at < steps.length : at > 0) {
+      const step = steps[again ? at : at - 1], change = log.takeBack(shown, step, again)
+      at += again ? 1 : -1
+      turns++
+      if (!change.length) continue // others changed all of it
+      const before = shown, next = log.open(log.receive(shown, change))
+      add(change)
+      shown = next.log
+      page.show(next.items, id => log.again(before, shown, id))
+      return log.write(change).filter(v => !v.gone).map(v => log.numberOf(shown, v.id)).find(n => n !== null) ?? null
+    }
+    return null
+  }
+
+  /** Some steps, by number, as they are now. */
+  const plainSteps = list => [...new Set(list)].filter(n => n >= number && n < number + steps.length)
+    .map(n => ({ n, edits: log.writeStep(steps[n - number]) }))
+  /** Stores the steps that are new, in the same transaction as the change. */
+  function keepSteps(drive, list) {
+    for (const s of list) drive.put(s.edits, ['undo', session, s.n])
+    drive.put({ number, at, length: steps.length, time: Date.now() }, ['undo', session])
+    drive.delete(IDBKeyRange.bound(['undo', session, -1], ['undo', session, number], false, true))
+  }
+
+  /** Finds the history of this tab from before a reload. */
+  async function findSteps() {
+    const WEEK = 7 * 86400000
+    let late = null
+    try {
+      session = sessionStorage.getItem(STEPS + '.name')
+      late = JSON.parse(sessionStorage.getItem(STEPS))
+      sessionStorage.removeItem(STEPS)
+      if (!session) sessionStorage.setItem(STEPS + '.name', session = String(tab))
+    } catch { session ??= String(tab) }
+    const [head, list] = await inOne(async (all, points, drive) => {
+      // Those of tabs that were closed go after a week.
+      const heads = IDBKeyRange.bound(['undo'], ['undo', []])
+      for (const key of await result(drive.getAllKeys(heads))) {
+        if (key.length === 2 && key[1] !== session && Date.now() - (await result(drive.get(key))).time > WEEK) drive.delete(IDBKeyRange.bound(key, [...key, []]))
+      }
+      const mine = IDBKeyRange.bound(['undo', session, 0], ['undo', session, []])
+      const keys = await result(drive.getAllKeys(mine)), values = await result(drive.getAll(mine))
+      return [await result(drive.get(['undo', session])), new Map(keys.map((k, i) => [k[2], values[i]]))]
+    })
+    const last = late?.head ?? head
+    if (!last) return
+    for (const s of late?.steps ?? []) list.set(s.n, s.edits)
+    const found = Array.from({ length: last.length }, (_, i) => list.has(last.number + i) ? log.readStep(list.get(last.number + i)) : null)
+    if (found.includes(null)) return // some are missing, so none can be trusted
+    steps = found
+    at = last.at
+    number = last.number
+    for (const s of late?.steps ?? []) touched.add(s.n)
+  }
+
+  // ----- Storing -----
+
   /** Puts what others wrote and what was written here together. */
   async function absorb(list) {
     const theirs = readAll(list)
     const taken = page.seen(list.flatMap(c => c.versions), id => log.find(stored, id))
     if (!taken) await page.quiet()
-    const next = log.receive(stored, theirs)
-    if (!taken) {
-      const mine = log.save(stored, page.items())
-      const shown = log.open(log.yieldTo(stored, theirs, mine.change).log)
-      page.show(shown.items, id => log.again(mine.log, shown.log, id))
-      stored = log.behind(next, shown.log)
-    } else stored = next
+    if (taken) shown = log.receive(shown, theirs)
+    else {
+      note()
+      const mine = shown, all = log.yieldTo(stored, theirs, out ?? log.read([])), next = log.open(all.log)
+      shown = next.log
+      out = all.change.length ? all.change : null
+      page.show(next.items, id => log.again(mine, shown, id))
+    }
+    stored = log.receive(stored, theirs)
     head = Math.max(head, ...list.map(c => c.n))
     count(list)
     page.changed()
@@ -95,23 +205,39 @@ export function makeJournal(page) {
   /** Stores what changed. Only one tab can add the change that comes next: the
       database lets one in at a time, and a tab that did not know the last one
       takes it over first. */
+  let kept = 0 // the value of `turns` that is in the database
   async function store() {
     for (;;) {
-      const next = log.save(stored, page.items())
-      if (!next.change.length) { stored = next.log; return false }
-      const plain = log.write(next.change)
-      flying = { plain, log: next.log }
-      let list
+      note()
+      if (!out && turns === kept) return false
+      const change = out, plain = change ? log.write(change) : []
+      const turn = turns, fresh = plainSteps(touched)
+      flying = change
+      flyingSteps = [...touched]
+      out = null
+      touched = new Set()
+      let list = null
       try {
-        list = await inOne(async (all, points) => {
-          const list = await news(all, points)
-          if (!list.length) all.add({ n: head + 1, versions: plain })
+        list = await inOne(async (all, points, drive) => {
+          const list = change ? await news(all, points) : []
+          if (list.length) return list
+          if (change) all.add({ n: head + 1, versions: plain })
+          keepSteps(drive, fresh)
           return list
         })
-      } finally { flying = null }
+      } finally {
+        flying = null
+        flyingSteps = []
+        if (!list || list.length) {
+          out = !change ? out : out ? log.join([change, out]) : change
+          for (const s of fresh) touched.add(s.n)
+        }
+      }
       if (!list.length) {
+        kept = turn
+        if (!change) return false
         head++
-        stored = next.log
+        stored = log.receive(stored, change)
         count([{ versions: plain }])
         others?.postMessage(head)
         page.changed()
@@ -271,8 +397,10 @@ export function makeJournal(page) {
         head = Math.max(head, c.n)
       }
       count(list)
-      const shown = log.open(log.receive(stored, log.join(parts)))
-      stored = shown.log
+      stored = log.receive(stored, log.join(parts))
+      const read = log.open(stored)
+      shown = read.log
+      try { await findSteps() } catch (e) { console.error(e) } // the outline matters more
 
       others?.addEventListener('message', () => { inTurn(pull).catch(console.error) })
       addEventListener('storage', e => {
@@ -283,7 +411,7 @@ export function makeJournal(page) {
           if (localStorage.getItem(e.key) === e.newValue) inTurn(async () => { await recover([e.key]); await pull() }).catch(console.error)
         }, 1500)
       })
-      return { items: shown.items, bad, created }
+      return { items: read.items, bad, created }
     },
 
     /** Puts a checkpoint in the place of entries that cannot be read. */
@@ -299,14 +427,21 @@ export function makeJournal(page) {
       if (wrote) try { await tidy() } catch (e) { console.error(e) } // the change is stored anyway
       return wrote
     }),
+    /** For when the page has no history of its own. */
+    undo: () => takeBack(false),
+    redo: () => takeBack(true),
     /** Takes over what other tabs stored. */
     pull: () => inTurn(pull),
 
     /** Notes what is not stored yet, without waiting, because the page may be
         closed. Returns a function that removes the note. */
     note() {
-      const { change } = log.save(flying?.log ?? stored, page.items())
-      const list = [flying?.plain, change.length ? log.write(change) : null].filter(Boolean)
+      note()
+      try {
+        const head = { number, at, length: steps.length }
+        if (turns !== kept) sessionStorage.setItem(STEPS, JSON.stringify({ head, steps: plainSteps([...flyingSteps, ...touched]) }))
+      } catch (e) { console.error(e) } // it is only for undo
+      const list = [flying, out].filter(Boolean).map(log.write)
       if (!list.length) return () => {}
       const text = JSON.stringify(list)
       localStorage.setItem(TAIL + tab, text)

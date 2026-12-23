@@ -51,7 +51,14 @@ export async function makeOlder(page) {
   await page.evaluate(async versions => {
     const core = await import('/core.js'), log = await import('/log.js')
     versions.sort((a, b) => a.id[0] - b.id[0] || a.id[1] - b.id[1])
-    const { items } = log.open(log.receive(log.start(1), log.read(versions)))
+    let all = log.receive(log.start(1), log.read(versions))
+    // What the page noted when it was closed.
+    for (const k of Object.keys(localStorage)) {
+      if (!k.startsWith('bulletproof.tail.')) continue
+      for (const v of JSON.parse(localStorage.getItem(k))) all = log.receive(all, log.read(v))
+      localStorage.removeItem(k)
+    }
+    const { items } = log.open(all)
     localStorage.setItem('bulletproof.outline', core.save(core.fromItems(items)))
     localStorage.removeItem('bulletproof.moved')
     // What a page that was closed could not store in time. Older versions had nothing like it.

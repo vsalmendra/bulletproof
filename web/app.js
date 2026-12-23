@@ -20,7 +20,7 @@ const titleBox = $('title')
 // ----- State -----
 
 let state = await store.open()
-store.state = () => state
+store.begin(() => state)
 let shown = null // the last view that was drawn
 const rows = new Map() // key of a row, see core.js -> its element
 
@@ -34,6 +34,14 @@ function run(c, { focus = true, zoomed = false } = {}) {
   if (after !== before) { scrollTo(0, 0); calendar.arrived(); pane.arrived() }
   if (focus) placeCursor()
   store.changed()
+}
+
+/** Undo and redo. The log has the steps from before the page was opened, or
+    before something else changed the outline. */
+function turn(c, name, here) {
+  if (here) return run(c)
+  const id = store[name]()
+  if (id !== null) run(cmd.setCursor({ id, field: 'text', pos: 1e9 }))
 }
 
 /** The items that a command applies to: the selected ones, or the current one. */
@@ -344,7 +352,7 @@ document.addEventListener('compositionend', e => {
 // structure is also caught here.
 document.addEventListener('beforeinput', e => {
   if (!e.target.matches?.('.text')) {
-    if (e.target.matches?.('.note') && /^history/.test(e.inputType)) { e.preventDefault(); run(e.inputType === 'historyUndo' ? cmd.undo() : cmd.redo()) }
+    if (e.target.matches?.('.note') && /^history/.test(e.inputType)) { e.preventDefault(); e.inputType === 'historyUndo' ? actions.undo() : actions.redo() }
     return
   }
   const type = e.inputType
@@ -381,8 +389,8 @@ const actions = {
     clearTimeout(mirrorWait)
     mirrorWait = setTimeout(() => clearNotice('mirror'), 5000)
   },
-  undo() { lastTyped = 0; if (cutClip) { pastedClip = cutClip; cutClip = null } run(cmd.undo()) },
-  redo() { lastTyped = 0; run(cmd.redo()) },
+  undo() { lastTyped = 0; if (cutClip) { pastedClip = cutClip; cutClip = null } turn(cmd.undo(), 'undo', core.canUndo(state)) },
+  redo() { lastTyped = 0; turn(cmd.redo(), 'redo', core.canRedo(state)) },
   note() {
     const p = pageCursor()
     if (!p) return
