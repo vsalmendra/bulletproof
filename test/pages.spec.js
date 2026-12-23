@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './page.js'
 
 test('the menu leads to the privacy policy, and that to the page about the app', async ({ page, context }) => {
   await page.goto('/')
