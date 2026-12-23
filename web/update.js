@@ -1,29 +1,23 @@
 // Reloads the page when a new version of it is online.
+import { hashOf, keep, online } from './files.js'
+
 const mine = document.querySelector('meta[name=version]').content
 const PLACE = 'bulletproof.place'
 const TRIED = 'bulletproof.tried'
 const EVERY = 5 * 60000 // between two looks
 const QUIET = 60000 // without keys, clicks or scrolling before a reload
 
-const hex = data => Array.from(new Uint8Array(data), b => b.toString(16).padStart(2, '0')).join('')
-
-/** The version that is online, or null if that cannot be told now. */
-async function look() {
-  try {
-    const r = await fetch('version.json', { cache: 'no-store' })
-    const v = r.ok ? await r.json() : null
-    return v?.version && v.files ? v : null
-  } catch { return null }
-}
-
-/** Puts all files of a version in the browser's cache, so that the page never
+/** Gets all files of a version for the next reload, so that the page never
     mixes files of two versions. False if some are not online yet. */
-async function get({ files }) {
+async function get(v) {
+  const { files } = v
   try {
+    if (navigator.serviceWorker?.controller) { await keep(v); return true }
+    // Without a service worker, the reload takes them from the browser's cache.
     const page = location.pathname.endsWith('/') ? [[location.pathname, files['index.html']]] : []
     const same = await Promise.all([...Object.entries(files), ...page].map(async ([name, want]) => {
       const r = await fetch(name, { cache: 'reload' })
-      return r.ok && hex(await crypto.subtle.digest('SHA-256', await r.arrayBuffer())) === want
+      return r.ok && await hashOf(await r.arrayBuffer()) === want
     }))
     return same.every(Boolean)
   } catch { return false }
@@ -43,7 +37,7 @@ export function watchForUpdates(page) {
     try {
       if (Date.now() - looked >= EVERY) {
         looked = Date.now()
-        const v = await look()
+        const v = await online()
         ready = v && v.version !== mine && v.version !== sessionStorage.getItem(TRIED) && await get(v) ? v.version : null
       }
       if (!ready || Date.now() - touched < QUIET || !page.ready()) return
