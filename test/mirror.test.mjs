@@ -8,11 +8,11 @@ const MIN = 60000
 const paste = (plain, s = core.fresh()) => core.step(s, cmd.paste(core.view(s).rows[0].id, 0, 0, '', '', plain))
 const rows = s => core.view(s).rows
 const show = s => rows(s).map(r => '  '.repeat(r.level) + (r.mirror ? '~' : '') + core.fromDafny(r.text) + (r.done ? ' x' : ''))
-const all = s => [...s.dtor_app.dtor_doc.dtor_items]
+const all = s => [...s.dtor_doc.dtor_items]
 const id = (s, text, n = 0) => rows(s).filter(r => core.fromDafny(r.text) === text)[n].id
 /** Copies one item as a mirror and pastes it after another. */
 const mirror = (s, of, after) => {
-  s = core.step(s, timing.giveRefs(of, of, 1000))
+  s = core.step(s, timing.giveRefs(of, of), 1000)
   return core.step(s, cmd.putMirror(of, after))
 }
 const base = () => {
@@ -136,12 +136,12 @@ test('dates and time entries count once', () => {
   s = mirror(s, id(s, 'A 2026-12-15'), id(s, 'B'))
   assert.deepEqual([...core.found(s).values()].map(x => x.length), [1])
   const wall = 1797336000
-  s = core.step(s, timing.track(id(s, 'B'), wall, 0))
-  s = core.step(s, timing.pause(wall + 600, 600000))
+  s = core.step(s, timing.track(id(s, 'B'), wall), 0)
+  s = core.step(s, timing.pause(wall + 600), 600000)
   const before = core.report(s, 'Today', wall + 700)
   assert.equal(before[0].seconds, 600)
   const entry = all(s).find(x => core.fromDafny(x.dtor_text).endsWith(' B') && core.fromDafny(x.dtor_text).startsWith('2')).dtor_id.toNumber()
-  s = core.step(core.step(s, timing.giveRefs(entry, entry, 5)), cmd.mirrorTo(entry, entry, entry, 'Following'))
+  s = core.step(core.step(s, timing.giveRefs(entry, entry), 5), cmd.mirrorTo(entry, entry, entry, 'Following'))
   assert.equal(all(s).filter(x => Mirror.__default.IsMirror(x)).length, 2)
   assert.deepEqual(core.report(s, 'Today', wall + 700), before)
 })
@@ -156,22 +156,21 @@ test('a mirror in a timed list is one task, and its time is on the original', ()
   s = mirror(s, id(s, 'Paint'), id(s, 'x'))
   s = core.step(s, cmd.zoomTo(id(s, 'List')))
   assert.equal(core.panel(s, wall).leaves, 2)
-  s = core.step(s, timing.track(core.zoomOf(s), wall, 0))
-  s = core.step(s, timing.begin(core.zoomOf(s), wall, 0))
-  for (let t = 1; t <= 5; t++) s = core.step(s, timing.tock(t * MIN))
-  const paint = core.panel(s, wall + 300).task
+  s = core.step(s, timing.track(core.zoomOf(s), wall), 0)
+  s = core.step(s, timing.begin(core.zoomOf(s), wall), 0)
+  for (let t = 1; t <= 5; t++) s = core.step(s, timing.tock(5 * MIN, wall + t * 60), t * MIN)
+  const paint = core.panel(s, wall + 300, 5 * MIN).task
   assert.equal(paint.name, 'Paint')
-  assert.equal(core.panel(s, wall + 300).taskMs, 5 * MIN)
-  assert.equal(core.taskRows(s)[0].ms, 5 * MIN)
-  assert.equal(core.liveRows(s).at(-1).id, rows(s)[0].id)
-  s = core.step(s, timing.write())
+  assert.equal(core.panel(s, wall + 300, 5 * MIN).taskMs, 5 * MIN)
+  assert.equal(core.taskRows(s, 5 * MIN)[0].ms, 5 * MIN)
+  assert.equal(core.liveRows(s, 5 * MIN).at(-1).id, rows(s)[0].id)
+  // Completing the mirror completes the original, in this session.
+  s = core.step(s, cmd.toggleDone(rows(s)[0].id, rows(s)[0].id), 5 * MIN)
   const stored = all(s).filter(x => [...x.dtor_meta].some(p => core.fromDafny(p.dtor_key) === 'own-ms'))
   assert.deepEqual(stored.map(x => x.dtor_id.toNumber()), [paint.id])
-  // Completing the mirror completes the original, in this session.
-  s = core.step(s, cmd.toggleDone(rows(s)[0].id, rows(s)[0].id))
-  assert.equal(core.panel(s, wall + 300).task.name, 'x')
-  assert.equal(core.panel(s, wall + 300).session.tasks, 1)
-  assert.equal(core.panel(s, wall + 300).leaves, 1)
+  assert.equal(core.panel(s, wall + 300, 5 * MIN).task.name, 'x')
+  assert.equal(core.panel(s, wall + 300, 5 * MIN).session.tasks, 1)
+  assert.equal(core.panel(s, wall + 300, 5 * MIN).leaves, 1)
   s = core.step(s, cmd.zoomTo(null))
   assert.ok(show(s).includes('  Paint x'))
 })
@@ -197,16 +196,16 @@ test('random commands keep mirrors and originals the same', () => {
         () => cmd.style(x, 0, 2, 'b'), () => cmd.putMirror(pick(), x), () => cmd.putMirror(pick(), x), () => cmd.zoomTo(random(3) ? null : x), () => cmd.toggleHideDone(),
         () => { const c = core.copy(s, x, x, !random(2)); return c ? cmd.paste(x, 9, 9, c.own, '', '') : cmd.undo() },
       ][random(23)]
-      s = core.step(s, timing.giveRefs(x, x, 1 + random(1e6)))
+      s = core.step(s, timing.giveRefs(x, x), 1 + random(1e6))
       const c = run()
-      if (c.c?.is_PutMirror) s = core.step(s, timing.giveRefs(c.c.dtor_of.toNumber(), c.c.dtor_of.toNumber(), 1 + random(1e6)))
+      if (c.c?.is_PutMirror) s = core.step(s, timing.giveRefs(c.c.dtor_of.toNumber(), c.c.dtor_of.toNumber()), 1 + random(1e6))
       s = core.step(s, c)
       const items = all(s), M = Mirror.__default
       items.forEach((m, k) => {
         assert.ok(k === 0 ? m.dtor_depth.isZero() : m.dtor_depth.lte(items[k - 1].dtor_depth.plus(1)))
         if (!M.IsMirror(m)) return
         mirrors++
-        const t = M.TargetOf(s.dtor_app.dtor_doc.dtor_items, k)
+        const t = M.TargetOf(s.dtor_doc.dtor_items, k)
         assert.ok(t.is_Some)
         const o = items[t.dtor_value.toNumber()]
         for (const f of ['text', 'note']) assert.equal(core.fromDafny(m[`dtor_${f}`]), core.fromDafny(o[`dtor_${f}`]))

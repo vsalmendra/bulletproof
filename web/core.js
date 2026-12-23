@@ -115,7 +115,7 @@ export const command = {
 }
 
 const T = Timer.Command
-/** Commands for time tracking. Wall times are in seconds, others in milliseconds. */
+/** Commands for time tracking. Wall times are in seconds. */
 export const timing = {
   toggleTimed: id => T.create_ToggleTimed(ident(id)),
   toggleSingle: id => T.create_ToggleSingle(ident(id)),
@@ -126,43 +126,41 @@ export const timing = {
   setAllotted: (id, minutes) => T.create_SetAllotted(ident(id), num(minutes)),
   resetTimes: id => T.create_ResetTimes(ident(id)),
   remove: id => T.create_DropItem(ident(id)),
-  giveRefs: (x, y, now) => at(x, T.create_GiveRefs(ident(x), ident(y), num(now))),
+  giveRefs: (x, y) => at(x, T.create_GiveRefs(ident(x), ident(y))),
   openDay: day => T.create_OpenDay(num(day)),
-  track: (id, wall, now) => T.create_Track(ident(id), num(wall), num(now)),
-  pause: (wall, now) => T.create_Pause(num(wall), num(now)),
-  begin: (id, wall, now) => T.create_Begin(ident(id), num(wall), num(now)),
-  finish: (wall, now) => T.create_Finish(num(wall), num(now)),
-  interrupt: now => T.create_Break(num(now)),
+  track: (id, wall) => T.create_Track(ident(id), num(wall)),
+  pause: wall => T.create_Pause(num(wall)),
+  begin: (id, wall) => T.create_Begin(ident(id), num(wall)),
+  finish: wall => T.create_Finish(num(wall)),
+  interrupt: () => T.create_Break(),
   uninterrupt: () => T.create_Unbreak(),
-  tock: now => T.create_Tock(num(now)),
-  write: () => T.create_Write(),
+  /** Time passes. A session ends if the page was not open for longer than `gap`. */
+  tock: (gap, wall) => T.create_Tock(num(gap), num(wall)),
+  /** Notes in the outline that the page is open now. */
+  here: () => T.create_Here(),
 }
 
 const api = App.__default
 const clock = Timer.__default
-const app = state => state.dtor_app
 
-/** Runs a command of the outliner, or one for time tracking. */
-export function step(state, cmd) {
+/** Runs a command of the outliner, or one for time tracking. `now` is in milliseconds. */
+export function step(state, cmd, now = Date.now()) {
   if ('key' in cmd) {
     const { key, c } = cmd
-    const here = Array.from(app(state).dtor_at, n => n.toString()).join('.')
+    const here = Array.from(state.dtor_at, n => n.toString()).join('.')
     // The cursor goes where the command applies.
-    if (placeOf(key).join('.') !== here) state = step(state, setCursor({ id: key, field: 'text', pos: 0 }))
+    if (placeOf(key).join('.') !== here) state = step(state, setCursor({ id: key, field: 'text', pos: 0 }), now)
     cmd = c
   }
-  return clock.Step(state, cmd instanceof K ? T.create_Edit(cmd) : cmd)
+  return clock.Step(state, cmd instanceof K ? T.create_Edit(cmd) : cmd, num(now))
 }
-export const fresh = () => clock.Start(api.Fresh(), num(0))
-export const load = text => { const a = option(api.Load(toDafny(text))); return a && clock.Start(a, num(0)) }
-export const save = state => fromDafny(api.Save(app(state)))
-/** Takes up the clock again after the page was closed at `last`. */
-export const resume = (state, last, pending, now, wall) => clock.Resume(app(state), num(last), num(pending), num(now), num(wall))
-/** The same outline, with a clock that starts to count now. */
-export const restart = (state, now) => clock.Start(app(state), num(now))
-/** Another version of the outline, with the time that was counted here. */
-export const carry = (state, other, now) => clock.Carry(state, app(other), num(now))
-export const clockOf = state => ({ last: state.dtor_last.toNumber(), pending: state.dtor_pending.toNumber() })
+export const fresh = () => clock.Start(api.Fresh())
+export const load = text => { const a = option(api.Load(toDafny(text))); return a && clock.Start(a) }
+export const save = state => fromDafny(api.Save(state))
+/** When the page was last open while time was tracked, or null. */
+export const lastSeen = state => option(clock.LastSeen(state.dtor_doc.dtor_items))?.toNumber() ?? null
+/** Takes over the time that older versions kept outside of the outline. */
+export const takeOver = (state, last, pending) => clock.TakeOver(state, num(last), num(pending))
 
 const item = x => ({
   id: x.dtor_id.toNumber(), text: x.dtor_text, note: x.dtor_note,
@@ -171,34 +169,34 @@ const item = x => ({
 
 /** What to draw. */
 export function view(state) {
-  const title = option(api.Title(app(state)))
+  const title = option(api.Title(state))
   return {
     title: title && item(title),
-    crumbs: Array.from(api.Crumbs(app(state)), item),
-    rows: Array.from(api.Rows(app(state)), r => ({
+    crumbs: Array.from(api.Crumbs(state), item),
+    rows: Array.from(api.Rows(state), r => ({
       ...item(r.dtor_item), id: keyOf(r.dtor_at, r.dtor_item.dtor_id), level: r.dtor_level.toNumber(), parent: r.dtor_parent, mirror: r.dtor_mirror,
     })),
-    hideDone: app(state).dtor_hideDone,
-    query: fromDafny(app(state).dtor_query),
+    hideDone: state.dtor_hideDone,
+    query: fromDafny(state.dtor_query),
     cursor: getCursor(state),
     timed: clock.PageList(state).is_Some,
-    canUndo: app(state).dtor_past.length > 0,
-    canRedo: app(state).dtor_future.length > 0,
+    canUndo: state.dtor_past.length > 0,
+    canRedo: state.dtor_future.length > 0,
   }
 }
 
 export function getCursor(state) {
-  const c = app(state).dtor_cursor, at = app(state).dtor_at
+  const c = state.dtor_cursor, at = state.dtor_at
   if (c.is_Caret) return { id: keyOf(at, c.dtor_id), field: c.dtor_field.is_NoteField ? 'note' : 'text', pos: c.dtor_pos.toNumber() }
   if (c.is_Range) return { anchor: keyOf(at, c.dtor_anchor), head: keyOf(at, c.dtor_head) }
   return null
 }
 
-export const zoomOf = state => option(app(state).dtor_zoom)?.toNumber() ?? null
+export const zoomOf = state => option(state.dtor_zoom)?.toNumber() ?? null
 /** The position of the zoomed item. After saving and loading, it is its id. */
-export const zoomIndex = state => option(api.PageRoot(app(state)))?.toNumber() ?? null
-export const indexOf = (state, id) => app(state).dtor_doc.dtor_items.findIndex(x => x.dtor_id.eq(ident(id)))
-export const count = state => app(state).dtor_doc.dtor_items.length
+export const zoomIndex = state => option(api.PageRoot(state))?.toNumber() ?? null
+export const indexOf = (state, id) => state.dtor_doc.dtor_items.findIndex(x => x.dtor_id.eq(ident(id)))
+export const count = state => state.dtor_doc.dtor_items.length
 
 /** The items in a backup, or the reason why it cannot be read. */
 export function readBackup(text) {
@@ -207,9 +205,9 @@ export function readBackup(text) {
 }
 
 const clip = c => c && { own: fromDafny(c.dtor_own), html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
-export const copy = (state, x, y, cut = false) => clip(option(api.Copy(app(state), ident(x), ident(y), cut)))
+export const copy = (state, x, y, cut = false) => clip(option(api.Copy(state, ident(x), ident(y), cut)))
 /** Mirrors of the items, for the clipboard. The items need references. */
-export const copyMirrors = (state, x, y) => clip(option(api.CopyMirrors(app(state), ident(x), ident(y))))
+export const copyMirrors = (state, x, y) => clip(option(api.CopyMirrors(state, ident(x), ident(y))))
 
 /** A clipping as if it had been copied and not cut. */
 export function asCopy(own) {
@@ -217,7 +215,7 @@ export function asCopy(own) {
   if (!s) return ''
   const items = s.dtor_doc.dtor_items
   if (!items.length) return ''
-  s = clock.Start(s, num(0))
+  s = clock.Start(s)
   const top = Array.from(items).filter(x => x.dtor_depth.isZero())
   return copy(s, top[0].dtor_id.toNumber(), top.at(-1).dtor_id.toNumber())?.own ?? ''
 }
@@ -231,7 +229,7 @@ export const pieces = raw => Array.from(Format.__default.Pieces(raw), p => {
 
 /** A part of one text for the clipboard. */
 export function copyText(state, id, a, b) {
-  const c = api.CopyText(app(state), ident(id), num(a), num(b))
+  const c = api.CopyText(state, ident(id), num(a), num(b))
   return { html: fromDafny(c.dtor_html), plain: fromDafny(c.dtor_plain) }
 }
 
@@ -244,7 +242,7 @@ const tagsOf = new WeakMap()
 let tagsIn = null, allTags = []
 /** All tags, the most used first. */
 export function tags(state) {
-  const items = app(state).dtor_doc.dtor_items
+  const items = state.dtor_doc.dtor_items
   if (items === tagsIn) return allTags
   const seen = new Map()
   for (const x of items) {
@@ -284,12 +282,12 @@ const session = x => ({
 })
 
 /** The tasks of the timed list on the page, for the rows on screen. */
-export const taskRows = state => Array.from(clock.TaskRows(state), taskRow)
+export const taskRows = (state, now = Date.now()) => Array.from(clock.TaskRows(state, num(now)), taskRow)
 /** Those that change every second. */
-export const liveRows = state => Array.from(clock.LiveRows(state), taskRow)
+export const liveRows = (state, now = Date.now()) => Array.from(clock.LiveRows(state, num(now)), taskRow)
 
-export function panel(state, wall) {
-  const p = clock.PanelOf(state, num(wall))
+export function panel(state, wall, now = Date.now()) {
+  const p = clock.PanelOf(state, num(wall), num(now))
   const span = option(p.dtor_tracking), s = option(p.dtor_session)
   return {
     project: itemOrNull(p.dtor_project), list: itemOrNull(p.dtor_list),
@@ -299,13 +297,13 @@ export function panel(state, wall) {
     length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), minutes: p.dtor_minutes.toNumber(), allotted: p.dtor_allotted.toNumber(), allDone: p.dtor_allDone,
   }
 }
-export const sessions = state => Array.from(clock.Sessions(state), session)
+export const sessions = (state, now = Date.now()) => Array.from(clock.Sessions(state, num(now)), session)
 export const report = (state, period, wall) =>
   Array.from(clock.ReportFor(state, Entries.Period['create_' + period](), num(wall)), r => ({ name: fromDafny(r.dtor_name), seconds: r.dtor_seconds.toNumber() }))
     .sort((a, b) => b.seconds - a.seconds)
 export const marked = (state, what) => option(clock.MarkedItem(state, Entries.__default[what]()))?.toNumber() ?? null
 export const isTimed = (state, id) => {
-  const s = app(state).dtor_doc.dtor_items
+  const s = state.dtor_doc.dtor_items
   const own = Mirror.__default.OwnId(s, ident(id))
   const x = s.find(i => i.dtor_id.eq(own))
   return !!x && Outline.__default.Get(x.dtor_meta, toDafny('timed')).is_Some
@@ -326,7 +324,7 @@ let foundIn = null, foundDays = null
 
 /** The items on each day, by the number of the day since 1970. */
 export function found(state) {
-  const items = app(state).dtor_doc.dtor_items
+  const items = state.dtor_doc.dtor_items
   if (items !== foundIn) {
     foundIn = items
     foundDays = new Map()
@@ -339,11 +337,11 @@ export function found(state) {
   return foundDays
 }
 /** The days whose page has something on it. */
-export const dayPages = state => new Set(Array.from(calendar.Pages(app(state).dtor_doc.dtor_items, num(0)), f => f.dtor_day.toNumber()))
+export const dayPages = state => new Set(Array.from(calendar.Pages(state.dtor_doc.dtor_items, num(0)), f => f.dtor_day.toNumber()))
 /** The day whose page is open, or null. */
 export const openDay = state => {
-  const r = option(api.PageRoot(app(state)))
-  return r === null ? null : option(calendar.DayOfPage(app(state).dtor_doc.dtor_items[r.toNumber()]))?.toNumber() ?? null
+  const r = option(api.PageRoot(state))
+  return r === null ? null : option(calendar.DayOfPage(state.dtor_doc.dtor_items[r.toNumber()]))?.toNumber() ?? null
 }
 /** The month that a day is in. */
 export function monthWith(day) {
@@ -352,12 +350,12 @@ export function monthWith(day) {
 }
 export const itemOf = (state, id) => {
   const i = indexOf(state, id)
-  return i < 0 ? null : { ...item(app(state).dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(app(state), num(id)), item) }
+  return i < 0 ? null : { ...item(state.dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(state, num(id)), item) }
 }
 
 /** Items whose text has all the words, to choose one that a mirror can show. */
 export function choices(state, words, except, max) {
-  const items = app(state).dtor_doc.dtor_items, want = words.toLowerCase().split(/\s+/).filter(Boolean)
+  const items = state.dtor_doc.dtor_items, want = words.toLowerCase().split(/\s+/).filter(Boolean)
   const own = Mirror.__default.OwnId(items, ident(except)), found = []
   for (const x of items) {
     if (found.length === max) break

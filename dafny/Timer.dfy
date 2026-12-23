@@ -4,9 +4,11 @@ include "Calendar.dfy"
 
 // Time tracking and timed sessions on top of the outliner.
 //
-// Everything lasting is kept in the outline: the project's time in entries, a
-// session in one item, and the time of a task in the task's metadata. Only the
-// time since the last write is kept apart.
+// Everything is kept in the outline: the project's time in entries, a session
+// in one item, and the time of a task in the task's metadata. There is no
+// other state. What is going on is stored as the moment when it began, and the
+// time since then follows from the clock, so nothing is written while time
+// just passes.
 module Timer {
   import opened Base
   import opened Text
@@ -30,15 +32,17 @@ module Timer {
   function LengthKey(): string { "length" }    // the length for new sessions of a list, in minutes
   function PinKey(): string { "own-pin" }          // "yes" on the task that was chosen by hand
 
+  function SinceKey(): string { "own-since" }      // on the open session: from when on time is not in the totals yet
+  function SeenKey(): string { "own-seen" }        // on the running entry: when the page was last open
+
   // ----- State -----
 
-  // `last` is when time was last counted, and `pending` is the time counted
-  // since it was last written to the outline, both in milliseconds.
-  datatype State = State(app: App.State, last: nat, pending: nat)
+  // Moments are in milliseconds, and `wall` times in seconds.
+  type State = App.State
 
-  ghost predicate Good(t: State) { App.Good(t.app) }
+  ghost predicate Good(t: State) { App.Good(t) }
 
-  function Items(t: State): seq<Item> { t.app.doc.items }
+  function Items(t: State): seq<Item> { t.doc.items }
 
   function EntryRow(s: seq<Item>): Option<nat> { RowWith(s, RunningKey(), "yes", 0) }
   function SessionRow(s: seq<Item>): Option<nat> { RowWith(s, OpenKey(), "yes", 0) }
@@ -202,33 +206,33 @@ module Timer {
   function Record(t: State, c: seq<Change>): (r: State)
     requires Good(t)
     ensures Good(r)
-    ensures r.app.doc == ChangeAll(t.app.doc, c)
-    ensures |r.app.past| == |t.app.past|
-    ensures forall k :: 0 <= k < |t.app.past| ==> r.app.past[k].doc == ChangeAll(t.app.past[k].doc, c)
+    ensures r.doc == ChangeAll(t.doc, c)
+    ensures |r.past| == |t.past|
+    ensures forall k :: 0 <= k < |t.past| ==> r.past[k].doc == ChangeAll(t.past[k].doc, c)
   {
     if |c| == 0 then t
     else
-      var a := t.app;
+      var a := t;
       assert forall k :: 0 <= k < |a.past| ==> Valid(a.past[k].doc);
       assert forall k :: 0 <= k < |a.future| ==> Valid(a.future[k].doc);
-      t.(app := a.(
+      a.(
         doc := ChangeAll(a.doc, c),
         past := seq(|a.past|, k requires 0 <= k < |a.past| => a.past[k].(doc := ChangeAll(a.past[k].doc, c))),
-        future := seq(|a.future|, k requires 0 <= k < |a.future| => a.future[k].(doc := ChangeAll(a.future[k].doc, c)))))
+        future := seq(|a.future|, k requires 0 <= k < |a.future| => a.future[k].(doc := ChangeAll(a.future[k].doc, c))))
   }
 
   // Undoing an edit after time was counted gives the outline from before the
   // edit, with the counted time in it.
   lemma UndoKeepsTime(t: State, c: seq<Change>)
-    requires Good(t) && |t.app.past| > 0
-    ensures App.UndoLast(Record(t, c).app).doc == ChangeAll(App.UndoLast(t.app).doc, c)
+    requires Good(t) && |t.past| > 0
+    ensures App.UndoLast(Record(t, c)).doc == ChangeAll(App.UndoLast(t).doc, c)
   {}
 
   // An identifier that no outline in the history has used.
   function NewId(t: State): (r: nat)
-    ensures r >= t.app.doc.next
+    ensures r >= t.doc.next
   {
-    HighestNext(t.app.future, 0, HighestNext(t.app.past, 0, t.app.doc.next))
+    HighestNext(t.future, 0, HighestNext(t.past, 0, t.doc.next))
   }
 
   function HighestNext(h: seq<App.Snapshot>, i: nat, n: nat): (r: nat)
@@ -242,34 +246,191 @@ module Timer {
 
   // ----- Counting time -----
 
-  // A longer gap than this means that the computer was asleep.
-  function MaxGap(): nat { 90000 }
+  // While the page is open, the outline says so once in a while. If it did not
+  // for longer than this, the page was closed or the computer was asleep.
+  function MaxGap(): nat { 300000 }
 
-  // Counts the time since the last call for the session that is going on.
-  function Count(t: State, now: nat): State
+  // How often the outline says that the page is open.
+  function SeenEvery(): nat { 60000 }
+
+  // When the page was last open while time was tracked.
+  function LastSeen(s: seq<Item>): Option<nat>
   {
-    var gap := if now > t.last then now - t.last else 0;
-    if SessionRow(Items(t)).None? then t.(last := now, pending := 0)
-    else t.(last := now, pending := t.pending + if gap > MaxGap() then MaxGap() else gap)
+    match EntryRow(s)
+    case None => None
+    case Some(i) => SeenOn(s[i])
   }
 
-  // The counted time goes to the session and to the task that receives it.
-  function Pending(t: State): seq<Change>
+  function SeenOn(x: Item): Option<nat>
   {
-    if t.pending == 0 then []
-    else match SessionRow(Items(t))
-      case None => []
-      case Some(i) =>
-        [AddTo(Items(t)[i].id, SpentKey(), t.pending)]
-        + (match Receiving(Items(t)) case None => [] case Some(id) => [AddTo(id, MsKey(), t.pending)])
+    if Value(x, SeenKey()) == "" then None else Some(Amount(x, SeenKey()))
   }
 
-  function Flush(t: State): (r: State)
+  // The time of an open session that is not in the totals yet. It is the time
+  // up to now, or up to when the page was last open if that is long ago (or if
+  // the clock was set back).
+  function Elapsed1(x: Item, seen: Option<nat>, now: nat): nat
+  {
+    if Value(x, SinceKey()) == "" then 0
+    else
+      var since := Amount(x, SinceKey());
+      var until := match seen case None => now case Some(m) => if m <= now <= m + MaxGap() then now else m;
+      if until > since then until - since else 0
+  }
+
+  function Elapsed(s: seq<Item>, now: nat): nat
+  {
+    match SessionRow(s) case None => 0 case Some(i) => Elapsed1(s[i], LastSeen(s), now)
+  }
+
+  // Puts the time until now in the totals of the session, and starts a new
+  // stretch.
+  function FlushItem(x: Item, seen: Option<nat>, now: nat): seq<Change>
+  {
+    [AddTo(x.id, SpentKey(), Elapsed1(x, seen, now)), PutKey(x.id, SinceKey(), NatText(now))]
+  }
+
+  // When the page was last open, after writing. It is never later than now.
+  function SeenThen(seen: Option<nat>, now: nat): Option<nat>
+  {
+    match seen case Some(m) => if now < m then Some(now) else seen case None => None
+  }
+
+  // The time goes to the session and to the task that receives it.
+  function Unwritten(s: seq<Item>, now: nat): seq<Change>
+  {
+    match SessionRow(s)
+    case None => []
+    case Some(i) =>
+      var seen := LastSeen(s);
+      var task := match Receiving(s) case None => [] case Some(id) => [AddTo(id, MsKey(), Elapsed1(s[i], seen, now))];
+      var back := match EntryRow(s)
+        case Some(e) => if SeenThen(seen, now) != seen then [PutKey(s[e].id, SeenKey(), NatText(now))] else []
+        case None => [];
+      if Value(s[i], SinceKey()) == "" then [] else FlushItem(s[i], seen, now) + task + back
+  }
+
+  function Flush(t: State, now: nat): (r: State)
     requires Good(t)
-    ensures Good(r) && r.pending == 0
+    ensures Good(r)
   {
-    Record(t, Pending(t)).(pending := 0)
+    Record(t, Unwritten(Items(t), now))
   }
+
+  function ItemAll(x: Item, c: seq<Change>): (r: Item)
+    requires CleanItem(x)
+    ensures CleanItem(r) && r.id == x.id && r.depth == x.depth
+    decreases |c|
+  {
+    if |c| == 0 then x else ItemAll(Item1(x, c[0]), c[1..])
+  }
+
+  // Writing the time neither loses any nor counts any twice: the total that is
+  // shown stays the same, and nothing is left to be written.
+  lemma FlushKeepsTotal(x: Item, seen: Option<nat>, now: nat)
+    requires CleanItem(x) && Value(x, SinceKey()) != ""
+    ensures var y := ItemAll(x, FlushItem(x, seen, now));
+            Elapsed1(y, SeenThen(seen, now), now) == 0
+            && Amount(y, SpentKey()) == Amount(x, SpentKey()) + Elapsed1(x, seen, now)
+  {
+    var c := FlushItem(x, seen, now);
+    var x1 := Item1(x, c[0]);
+    AddToAdds(x, SpentKey(), Elapsed1(x, seen, now), x.id);
+    AmountPut(x1, SinceKey(), now);
+    ItemTwo(x, c[0], c[1]);
+  }
+
+  lemma ItemTwo(x: Item, a: Change, b: Change)
+    requires CleanItem(x)
+    ensures ItemAll(x, [a, b]) == Item1(Item1(x, a), b)
+  {
+    assert [a, b][1..] == [b];
+    assert [b][1..] == [];
+    var y := Item1(x, a);
+    assert ItemAll(y, [b]) == ItemAll(Item1(y, b), []);
+  }
+
+  lemma AmountPut(x: Item, k: string, n: nat)
+    requires CleanItem(x) && Key(k)
+    ensures Amount(Item1(x, PutKey(x.id, k, NatText(n))), k) == n
+    ensures forall j :: j != k ==> Value(Item1(x, PutKey(x.id, k, NatText(n))), j) == Value(x, j)
+  {
+    NatRoundTrip(n);
+    assert CleanNote(NatText(n));
+  }
+
+  // ----- Being there -----
+
+  // Notes on the running entry that the page is open now.
+  function See(t: State, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    // After the clock was set back, a new stretch starts.
+    var t := match LastSeen(s)
+      case Some(seen) => if now < seen then Flush(t, now) else t
+      case None => t;
+    Record(t, (match EntryRow(s) case None => [] case Some(i) => [PutKey(s[i].id, SeenKey(), NatText(now))])
+      + (match SessionRow(s) case None => [] case Some(i) =>
+           (if Value(s[i], SinceKey()) == "" then [PutKey(s[i].id, SinceKey(), NatText(now))] else [])))
+  }
+
+  // Whether there is something to write as time passes.
+  predicate Due(s: seq<Item>, now: nat)
+  {
+    (match EntryRow(s)
+     case None => false
+     case Some(i) => match SeenOn(s[i]) case None => true case Some(seen) => now < seen || now >= seen + SeenEvery())
+    || (match SessionRow(s) case None => false case Some(i) => Value(s[i], SinceKey()) == "")
+  }
+
+  // Runs every second. A session ends as of the time when the page was last
+  // open if that is longer ago than `gap`: the page was closed, or the computer
+  // was asleep. Tracking the project goes on either way.
+  function Beat(t: State, gap: nat, wall: nat, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    if !Due(s, now) then t
+    else
+      var t := match LastSeen(s)
+        case None => t
+        case Some(seen) =>
+          if now <= seen + gap then t
+          else
+            var ago := (now - seen) / 1000;
+            EndSession(t, if wall > ago then wall - ago else 0, seen);
+      See(t, now)
+  }
+
+  // Takes over what older versions of the page kept apart: `last` is when time
+  // was last counted, and `pending` is the time that was not in the totals.
+  function TakeOver(t: State, last: nat, pending: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    Record(t, (match EntryRow(s) case None => [] case Some(i) =>
+                 if SeenOn(s[i]).Some? then [] else [PutKey(s[i].id, SeenKey(), NatText(last))])
+      + (match SessionRow(s) case None => [] case Some(i) =>
+           if Value(s[i], SinceKey()) != "" then []
+           else [PutKey(s[i].id, SinceKey(), NatText(if pending < last then last - pending else 0))]))
+  }
+
+  // The time that was not in the totals is counted, all of it and only once.
+  lemma TakeOverKeeps(x: Item, last: nat, pending: nat)
+    requires CleanItem(x) && pending <= last
+    ensures Elapsed1(Item1(x, PutKey(x.id, SinceKey(), NatText(last - pending))), Some(last), last) == pending
+  {
+    AmountPut(x, SinceKey(), last - pending);
+    NatTextSome(last - pending);
+  }
+
+  lemma NatTextSome(n: nat)
+    ensures NatText(n) != ""
+  { NatRoundTrip(n); }
 
   // Adding an amount to an item raises what is stored on it by that amount.
   lemma AddToAdds(x: Item, k: string, n: nat, id: nat)
@@ -332,7 +493,8 @@ module Timer {
           var fresh_ := NewId(t1);
           Record(t1, give + [MakeHome(fresh_), Append(EntriesMark(),
             Item(fresh_ + 3, 0, EntryText(wall, None, name), "", false, false,
-                 [Pair(RunningKey(), "yes"), Pair(StartKey(), NatText(wall)), Pair(ProjectKey(), r), Pair(NameKey(), name)]))])
+                 [Pair(RunningKey(), "yes"), Pair(StartKey(), NatText(wall)), Pair(ProjectKey(), r), Pair(NameKey(), name),
+                  Pair(SeenKey(), NatText(now))]))])
   }
 
   // Ends the entry that is running. That also ends the session, if there is
@@ -348,13 +510,13 @@ module Timer {
     case Some(i) =>
       var x := s[i];
       match SpanOf(s, x, wall)
-      case None => Record(t, [DropKey(x.id, RunningKey())])
+      case None => Record(t, [DropKey(x.id, RunningKey()), DropKey(x.id, SeenKey())])
       case Some(span) =>
         // The name as it was written, so that a later change by hand is noticed.
         var name := match ReadLine(x.text) case Some(l) => l.name case None => span.name;
         Record(t, [PutText(x.id, EntryText(span.start, Some(span.end), name)),
                    PutKey(x.id, StartKey(), NatText(span.start)), PutKey(x.id, EndKey(), NatText(span.end)),
-                   DropKey(x.id, RunningKey())])
+                   DropKey(x.id, RunningKey()), DropKey(x.id, SeenKey())])
   }
 
   // ----- Sessions -----
@@ -391,15 +553,17 @@ module Timer {
       Record(t, give + [MakeHome(fresh_), Append(SessionsMark(),
         Item(fresh_ + 3, 0, DayText(wall) + "T" + ClockText(wall), "", false, false,
              [Pair(OpenKey(), "yes"), Pair(RefKey(), session), Pair(ListKey(), list),
-              Pair(StartKey(), NatText(wall)), Pair(PlannedKey(), NatText(LengthOf(s[i]) * 60000))])),
-        Adopt(id, session)]).(last := now, pending := 0)
+              Pair(StartKey(), NatText(wall)), Pair(PlannedKey(), NatText(LengthOf(s[i]) * 60000)),
+              Pair(SinceKey(), NatText(now))])),
+        Adopt(id, session)]
+        + if EntryRow(s).Some? then [PutKey(s[EntryRow(s).value].id, SeenKey(), NatText(now))] else [])
   }
 
   function EndSession(t: State, wall: nat, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
-    var t := Flush(Count(t, now));
+    var t := Flush(t, now);
     var s := Items(t);
     match SessionRow(s)
     case None => t
@@ -409,6 +573,7 @@ module Timer {
       var end := if wall < start then start else wall;
       var tasks := TasksOf(s, x);
       Record(t, [PutKey(x.id, EndKey(), NatText(end)), PutKey(x.id, TasksKey(), NatText(tasks)), DropKey(x.id, OpenKey()),
+                 DropKey(x.id, SinceKey()),
                  PutNote(x.id, SessionNote(x, start, end, tasks))])
   }
 
@@ -513,8 +678,8 @@ module Timer {
     requires Good(t)
     ensures Good(r)
   {
-    var a := t.app;
-    var plain := t.(app := App.Step(a, App.ToggleDone(x, y)));
+    var a := t;
+    var plain := App.Step(a, App.ToggleDone(x, y));
     match App.RunOf(a, x, y)
     case None => plain
     case Some((b, e)) =>
@@ -524,7 +689,7 @@ module Timer {
         var session := match SessionRow(s)
           case Some(i) => if SessionList(s) == ListOf(s, b) then Value(s[i], RefKey()) else ""
           case None => "";
-        t.(app := App.Settle(App.Commit(a, TickRun(a.doc, b, e, !AllDone(s, b, e), session), a.cursor, App.NoGroup)))
+        App.Settle(App.Commit(a, TickRun(a.doc, b, e, !AllDone(s, b, e), session), a.cursor, App.NoGroup))
   }
 
   // ----- Commands -----
@@ -540,15 +705,15 @@ module Timer {
     | SetAllotted(id: nat, minutes: nat)       // 0 for the usual time
     | DropItem(id: nat)                        // an item that need not be on the page
     | OpenDay(day: nat)
-    | GiveRefs(x: nat, y: nat, now: nat)       // so that mirrors can refer to the items
-    | Track(id: nat, wall: nat, now: nat)
-    | Pause(wall: nat, now: nat)
-    | Begin(id: nat, wall: nat, now: nat)
-    | Finish(wall: nat, now: nat)
-    | Break(now: nat)
+    | GiveRefs(x: nat, y: nat)                 // so that mirrors can refer to the items
+    | Track(id: nat, wall: nat)
+    | Pause(wall: nat)
+    | Begin(id: nat, wall: nat)
+    | Finish(wall: nat)
+    | Break
     | Unbreak
-    | Tock(now: nat)
-    | Write
+    | Tock(gap: nat, wall: nat)                // time passes
+    | Here                                     // the page is open now, and may be closed next
 
   // The time to store on row i itself so that its total becomes ms. The time of
   // the items under it is theirs, so the total cannot be less than that.
@@ -576,10 +741,7 @@ module Timer {
   lemma PutAmount(x: Item, k: string, n: nat)
     requires CleanItem(x) && Key(k)
     ensures Amount(Item1(x, PutKey(x.id, k, NatText(n))), k) == n
-  {
-    NatRoundTrip(n);
-    assert CleanNote(NatText(n));
-  }
+  { AmountPut(x, k, n); }
 
   lemma TotalOf(s: seq<Item>, q: seq<Item>, i: nat, n: nat)
     requires |s| == |q| && i < |s| && Amount(q[i], MsKey()) == n
@@ -615,7 +777,7 @@ module Timer {
     else
       var x := Items(t)[i];
       var meta := if Flag(x, key) then Drop(x.meta, key) else Put(x.meta, key, "yes");
-      t.(app := App.Commit(t.app, SetItem(t.app.doc, i, x.(meta := meta)), t.app.cursor, App.NoGroup))
+      App.Commit(t, SetItem(t.doc, i, x.(meta := meta)), t.cursor, App.NoGroup)
   }
 
   function Unpin(s: seq<Item>, i: nat): seq<Change>
@@ -649,7 +811,7 @@ module Timer {
     case ResetTimes(id) => ResetTimes(Mirror.OwnId(s, id))
     case SetTime(id, ms) => SetTime(Mirror.OwnId(s, id), ms)
     case SetAllotted(id, n) => SetAllotted(Mirror.OwnId(s, id), n)
-    case Begin(id, wall, now) => Begin(Mirror.OwnId(s, id), wall, now)
+    case Begin(id, wall) => Begin(Mirror.OwnId(s, id), wall)
     case _ => c
   }
 
@@ -662,17 +824,17 @@ module Timer {
   {
     if c.Tock? || Looks(c) then r
     else if (c.Edit? && !c.c.Undo? && !c.c.Redo? && !c.c.Replace?) || c.DropItem? then
-      var d := r.app.doc;
-      var a := r.app.(doc := Mirror.Mend(t.app.doc, d));
-      if c.Edit? && (c.c.SetText? || c.c.SetNote?) then r.(app := a)
+      var d := r.doc;
+      var a := r.(doc := Mirror.Mend(t.doc, d));
+      if c.Edit? && (c.c.SetText? || c.c.SetNote?) then a
       else
         // Items that were put under a mirror are under its original now.
         var over := match a.cursor
           case Caret(id, _, _) => Mirror.MirrorOver(d.items, id)
           case Range(_, id) => Mirror.MirrorOver(d.items, id)
           case Nowhere => None;
-        r.(app := App.Settle(if over.Some? then a.(at := a.at + [over.value]) else a))
-    else r.(app := App.Settle(r.app.(doc := Mirror.Sync(r.app.doc))))
+        App.Settle(if over.Some? then a.(at := a.at + [over.value]) else a)
+    else App.Settle(r.(doc := Mirror.Sync(r.doc)))
   }
 
   // Commands that only look around.
@@ -681,14 +843,14 @@ module Timer {
     c.Edit? && (c.c.SetCursor? || c.c.Extend? || c.c.Search? || c.c.ZoomTo? || c.c.ZoomOut? || c.c.ToggleHideDone?)
   }
 
-  function Apply(t: State, c: Command): (r: State)
+  function Apply(t: State, c: Command, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
     var s := Items(t);
     match c
     case Edit(ToggleDone(x, y)) => Toggle(t, x, y)
-    case Edit(k) => t.(app := App.Step(t.app, k))
+    case Edit(k) => App.Step(t, k)
     case ToggleTimed(id) => SetFlag(t, id, TimedKey())
     case ToggleSingle(id) => SetFlag(t, id, SingleKey())
     case TogglePin(id) =>
@@ -703,14 +865,14 @@ module Timer {
         + if i < |s| && SessionList(s) == Some(i) && SessionRow(s).Some?
           then [PutKey(s[SessionRow(s).value].id, PlannedKey(), NatText(m * 60000))] else [])
     case ResetTimes(id) =>
+      var t := Flush(t, now);
       var i := IndexOf(s, id);
       Record(t, [ResetList(id)]
         + if i < |s| && SessionList(s) == Some(i) && SessionRow(s).Some?
           then [PutKey(s[SessionRow(s).value].id, SpentKey(), "0"), DropKey(s[SessionRow(s).value].id, LogKey())] else [])
-        .(pending := 0)
     case SetTime(id, ms) =>
       // What was counted until now is replaced too.
-      var t := Flush(t);
+      var t := Flush(t, now);
       var i := IndexOf(Items(t), id);
       if i == |Items(t)| then t else Record(t, [PutKey(id, MsKey(), NatText(OwnTime(Items(t), i, ms)))])
     case SetAllotted(id, n) =>
@@ -718,47 +880,45 @@ module Timer {
     case DropItem(id) =>
       var i := IndexOf(s, id);
       if i == |s| || End(s, i) - i == |s| then t
-      else t.(app := App.Settle(App.Commit(t.app, Edits.Delete(t.app.doc, i, End(s, i)), t.app.cursor, App.NoGroup)))
-    case GiveRefs(x, y, now) =>
-      (match App.RunOf(t.app, x, y)
+      else App.Settle(App.Commit(t, Edits.Delete(t.doc, i, End(s, i)), t.cursor, App.NoGroup))
+    case GiveRefs(x, y) =>
+      (match App.RunOf(t, x, y)
        case None =>
          // The item need not be on the page.
          var i := IndexOf(s, x);
          if i == |s| then t else Record(t, Refs(s, s[i].depth, i, i + 1, now))
        case Some((b, e)) => Record(t, Refs(s, s[b].depth, b, e, now)))
-    case OpenDay(day) => t.(app := Calendar.OpenDay(t.app, day))
-    case Track(id, wall, now) => StartTracking(t, id, wall, now)
-    case Pause(wall, now) => StopTracking(t, wall, now)
-    case Begin(id, wall, now) => StartSession(t, id, wall, now)
-    case Finish(wall, now) => EndSession(t, wall, now)
-    case Break(now) => Interrupt(t, now)
+    case OpenDay(day) => Calendar.OpenDay(t, day)
+    case Track(id, wall) => StartTracking(t, id, wall, now)
+    case Pause(wall) => StopTracking(t, wall, now)
+    case Begin(id, wall) => StartSession(t, id, wall, now)
+    case Finish(wall) => EndSession(t, wall, now)
+    case Break => Interrupt(t, now)
     case Unbreak => Uninterrupt(t)
-    case Tock(now) => Count(t, now)
-    case Write => Flush(t)
+    case Tock(gap, wall) => Beat(t, gap, wall, now)
+    case Here => See(t, now)
   }
 
-  // Runs one command. The outline stays valid, and time that was counted
-  // before the command goes to the task that was receiving it then.
-  function Step(t: State, c: Command): (r: State)
+  // Runs one command. The outline stays valid, and the time before the command
+  // goes to the task that was receiving it then.
+  function Step(t: State, c: Command, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
     ensures c.Tock? || Looks(c) || Mirror.Synced(Items(r))
   {
     var c := Resolved(Items(t), c);
-    Tidy(t, c, Run(t, c))
+    var r := Tidy(t, c, Apply(t, c, now));
+    // Writing goes through the whole undo history, so it is only done when the
+    // time that comes next belongs elsewhere. That is known once mirrors agree.
+    if !c.Tock? && !c.Here? && !Looks(c) && MovesOn(Items(t), Items(r), now)
+    then var t := Flush(t, now); Tidy(t, c, Apply(t, c, now))
+    else r
   }
 
-  function Run(t: State, c: Command): (r: State)
-    requires Good(t)
-    ensures Good(r)
+  // Whether there is time to write before the outline becomes `q`.
+  predicate MovesOn(s: seq<Item>, q: seq<Item>, now: nat)
   {
-    if t.pending == 0 || c.Tock? || c.ResetTimes? then Apply(t, c)
-    else
-      var r := Apply(t, c);
-      // Writing goes through the whole undo history, so it is only done when
-      // the time that comes next belongs elsewhere.
-      if r.pending == t.pending && (Receiving(Items(r)) != Receiving(Items(t)) || SessionRow(Items(r)).None?)
-      then Apply(Flush(t), c) else r
+    Elapsed(s, now) > 0 && (Receiving(q) != Receiving(s) || SessionRow(q).None?)
   }
 
   // ----- Colours, beeps and texts -----
@@ -833,7 +993,7 @@ module Timer {
     requires Good(t)
     ensures r.Some? ==> r.value < |Items(t)|
   {
-    match App.PageRoot(t.app) case None => None case Some(i) => ListOf(Items(t), i)
+    match App.PageRoot(t) case None => None case Some(i) => ListOf(Items(t), i)
   }
 
   datatype TaskRow = TaskRow(
@@ -857,13 +1017,13 @@ module Timer {
   }
 
   // `s` is the outline as the list sees it. `gets` is the row that receives
-  // time. What was counted since the last write is part of its total, and of
-  // the items it is nested under.
-  function TaskRowAt(t: State, s: seq<Item>, list: nat, active: Option<nat>, gets: Option<nat>, names: seq<(string, string)>, i: nat): TaskRow
+  // time. The time that is not in the totals yet, `elapsed`, is part of what is
+  // shown for it, and for the items it is nested under.
+  function TaskRowAt(t: State, s: seq<Item>, list: nat, active: Option<nat>, gets: Option<nat>, names: seq<(string, string)>, elapsed: nat, i: nat): TaskRow
     requires Good(t) && i < |Items(t)| == |s| && WF(s)
   {
     var step := IsStep(s, list + 1, i);
-    var extra := match gets case None => 0 case Some(k) => if i <= k < End(s, i) then t.pending else 0;
+    var extra := match gets case None => 0 case Some(k) => if i <= k < End(s, i) then elapsed else 0;
     TaskRow(Items(t)[i].id, active == Some(i), Flag(s[i], PinKey()), step, Flag(s[i], SingleKey()), Open(s[i]),
             Total(s, MsKey(), i) + extra, Total(s, BreaksKey(), i),
             if step then 0 else Estimate(s, i),
@@ -878,22 +1038,23 @@ module Timer {
   }
 
   // The rows of the timed list on the page.
-  function TaskRows(t: State): seq<TaskRow>
+  function TaskRows(t: State, now: nat): seq<TaskRow>
     requires Good(t)
   {
     match PageList(t)
     case None => []
     case Some(l) =>
-      var on := App.OnScreenAt(t.app, []);
+      var on := App.OnScreenAt(t, []);
       var s := Mirror.Stand(Items(t), l);
       var active := ActiveIn(s, l);
       var gets := ReceivingRow(Items(t));
       var names := SessionNames(Items(t), 0);
-      seq(|on|, k requires 0 <= k < |on| => TaskRowAt(t, s, l, active, gets, names, on[k]))
+      var elapsed := Elapsed(Items(t), now);
+      seq(|on|, k requires 0 <= k < |on| => TaskRowAt(t, s, l, active, gets, names, elapsed, on[k]))
   }
 
   // The active row and those it is nested under, which change every second.
-  function LiveRows(t: State): seq<TaskRow>
+  function LiveRows(t: State, now: nat): seq<TaskRow>
     requires Good(t)
   {
     var s := Items(t);
@@ -901,7 +1062,8 @@ module Timer {
     case (Some(l), Some(k)) =>
       var v := Mirror.Stand(s, l);
       var up := Ancestors(s, k) + [k];
-      seq(|up|, i requires 0 <= i < |up| => TaskRowAt(t, v, l, Some(k), Some(k), [], up[i]))
+      var elapsed := Elapsed(s, now);
+      seq(|up|, i requires 0 <= i < |up| => TaskRowAt(t, v, l, Some(k), Some(k), [], elapsed, up[i]))
     case _ => []
   }
 
@@ -924,21 +1086,21 @@ module Timer {
   datatype SessionInfo = SessionInfo(
     id: nat, name: string, start: nat, end: Option<nat>, spent: nat, planned: nat, breaks: nat, tasks: nat)
 
-  function InfoOf(t: State, i: nat): SessionInfo
+  function InfoOf(t: State, now: nat, i: nat): SessionInfo
     requires i < |Items(t)|
   {
     var s := Items(t);
     var x := s[i];
     SessionInfo(x.id, x.text, Amount(x, StartKey()), if Flag(x, OpenKey()) then None else Some(Amount(x, EndKey())),
-                Amount(x, SpentKey()) + (if Flag(x, OpenKey()) then t.pending else 0),
+                Amount(x, SpentKey()) + (if Flag(x, OpenKey()) then Elapsed1(x, LastSeen(s), now) else 0),
                 Amount(x, PlannedKey()), |Words(Value(x, LogKey()))|, TasksOf(s, x))
   }
 
-  function PanelOf(t: State, wall: nat): Panel
+  function PanelOf(t: State, wall: nat, now: nat): Panel
     requires Good(t)
   {
     var s := Items(t);
-    var page := App.PageRoot(t.app);
+    var page := App.PageRoot(t);
     var project := match page
       case None => None
       case Some(i) => var p := ProjectOf(s, i); if Special(s, p) then None else Some(p);
@@ -957,10 +1119,10 @@ module Timer {
       match (entry, project)
         case (Some(e), Some(p)) => Value(s[p], RefKey()) != "" && Value(s[e], ProjectKey()) == Value(s[p], RefKey())
         case _ => false,
-      match session case None => None case Some(i) => Some(InfoOf(t, i)),
+      match session case None => None case Some(i) => Some(InfoOf(t, now, i)),
       match SessionList(s) case None => None case Some(l) => Some(s[l]),
       task,
-      match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then t.pending else 0),
+      match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then Elapsed(s, now) else 0),
       match list case None => false case Some(l) => CanStart(s, l),
       match list case None => DefaultLength() case Some(l) => LengthOf(s[l]),
       match task case None => MinutesPerTask() case Some(x) => Allotted(x),
@@ -969,20 +1131,20 @@ module Timer {
       match list case None => false case Some(l) => ActiveIn(v, l).None? && AnyNamed(v, l + 1, End(s, l)))
   }
 
-  function InfosFrom(t: State, i: nat, e: nat): seq<SessionInfo>
+  function InfosFrom(t: State, now: nat, i: nat, e: nat): seq<SessionInfo>
     requires i <= e <= |Items(t)|
     decreases e - i
   {
     if i == e then []
-    else (if Value(Items(t)[i], PlannedKey()) != "" then [InfoOf(t, i)] else []) + InfosFrom(t, i + 1, e)
+    else (if Value(Items(t)[i], PlannedKey()) != "" then [InfoOf(t, now, i)] else []) + InfosFrom(t, now, i + 1, e)
   }
 
   // All sessions, oldest first.
-  function Sessions(t: State): seq<SessionInfo>
+  function Sessions(t: State, now: nat): seq<SessionInfo>
   {
     match RowWith(Items(t), MarkKey(), SessionsMark(), 0)
     case None => []
-    case Some(i) => InfosFrom(t, i + 1, End(Items(t), i))
+    case Some(i) => InfosFrom(t, now, i + 1, End(Items(t), i))
   }
 
   function ReportFor(t: State, p: Period, wall: nat): seq<Share>
@@ -999,35 +1161,10 @@ module Timer {
 
   // ----- Starting -----
 
-  function Start(a: App.State, now: nat): (r: State)
+  function Start(a: App.State): (r: State)
     requires App.Good(a)
     ensures Good(r)
   {
-    State(a.(doc := Mirror.Sync(a.doc)), now, 0)
-  }
-
-  // Goes on with a version of the outline that was changed elsewhere. Time that
-  // was counted here and not written yet is kept.
-  function Carry(t: State, a: App.State, now: nat): (r: State)
-    requires App.Good(a)
-    ensures Good(r)
-  {
-    State(a, if SessionRow(a.doc.items).Some? then t.last else now, if SessionRow(a.doc.items).Some? then t.pending else 0)
-  }
-
-  // Continues after the page was closed. `last` is when it was last open, and
-  // `pending` is the time that was counted but not written. After a short gap
-  // the session goes on and the gap counts. Otherwise the session ends as of
-  // the time the page was last open. Tracking the project goes on either way.
-  function Resume(a: App.State, last: nat, pending: nat, now: nat, wall: nat): (r: State)
-    requires App.Good(a)
-    ensures Good(r)
-  {
-    var t := State(a, last, pending);
-    if SessionRow(Items(t)).None? then State(a, now, 0)
-    else if last <= now < last + 60000 then Count(t, now)
-    else
-      var ago := if now > last then (now - last) / 1000 else 0;
-      EndSession(t, if wall > ago then wall - ago else 0, last).(last := now)
+    a.(doc := Mirror.Sync(a.doc))
   }
 }
