@@ -4,6 +4,7 @@
 import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
+import { makeSync } from './sync.js'
 import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
@@ -17,7 +18,8 @@ const titleBox = $('title')
 
 // ----- State -----
 
-let state = store.open()
+let state = await store.open()
+store.state = () => state
 let shown = null // the last view that was drawn
 const rows = new Map() // key of a row, see core.js -> its element
 
@@ -30,7 +32,7 @@ function run(c, { focus = true, zoomed = false } = {}) {
   draw()
   if (after !== before) { scrollTo(0, 0); calendar.arrived(); pane.arrived() }
   if (focus) placeCursor()
-  store.changed(state)
+  store.changed()
 }
 
 /** The items that a command applies to: the selected ones, or the current one. */
@@ -311,7 +313,7 @@ function typed(box) {
   if (v.rows.some(r => r.mirror)) draw()
   pane.later()
   calendar.later()
-  store.changed(state)
+  store.changed()
   suggestTags()
 }
 
@@ -354,7 +356,7 @@ const actions = {
     const t = target()
     if (!t) return
     state = core.step(state, core.timing.giveRefs(...t))
-    store.changed(state)
+    store.changed()
     mirrorClip = core.copyMirrors(state, ...t)
     // The browser asks for what to copy, see copyOut.
     const done = mirrorClip && document.execCommand('copy')
@@ -942,6 +944,7 @@ $('more').onclick = () => {
     { label: 'Download backup', act: download },
     { label: 'Restore from backup…', act: () => $('file').click() },
     el('label', {}, 'Offer a backup', every),
+    { label: 'Save to Google Drive…', act: showDrive },
     '-',
     { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
     { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
@@ -1021,8 +1024,53 @@ function notice(id, text, buttons) {
 }
 function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 
+// ----- Google Drive -----
+
+const drive = makeSync(store.drive, () => store.flush(), showDriveState)
+store.onStored = drive.soon
+
+function connectDrive() {
+  drive.connect().catch(e => {
+    if (!e.kind) console.error(e)
+    notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', () => {}]])
+  })
+}
+function showDriveState() {
+  const { on, state, message, at } = drive.status, button = $('drive')
+  button.hidden = !on
+  if (!on) return
+  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved' }[state] ?? ''
+  $('drivetext').textContent = text
+  button.classList.toggle('warn', state === 'sign-in' || state === 'problem')
+  button.title = state === 'saved' ? `Saved to Google Drive at ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+    : state === 'sign-in' ? 'Google Drive needs your approval again. Your changes are saved in this browser until then.'
+    : state === 'busy' ? 'Saving to Google Drive…' : `Google Drive: ${message}`
+  button.setAttribute('aria-label', button.title)
+  if (state === 'saved') { clearNotice('drive'); offerBackup() }
+}
+$('drive').onclick = () => drive.status.state === 'sign-in' ? connectDrive() : showDrive()
+
+async function showDrive() {
+  const { on, account, state } = drive.status
+  if (!on) {
+    return ask('Save to Google Drive', el('div', {},
+      el('p', { textContent: 'Your outline is saved to a folder called “Bulletproof” in your Google Drive, and still in this browser. Connect your other devices too, and changes on all of them are put together.' }),
+      el('p', { textContent: 'The app can only see the files that it makes itself. There is no server in between.' }),
+      el('p', { textContent: 'Google gives access for an hour at a time. After that, click “Reconnect” at the top. Until you do, changes are saved in this browser.' })),
+    [['Cancel'], ['Connect', connectDrive, true]])
+  }
+  const url = await drive.folder
+  ask('Google Drive', el('div', {},
+    el('p', { textContent: `${$('drive').title}${account ? ` (${account})` : ''}.` }),
+    url && el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Open the folder' })),
+    el('p', { textContent: 'Do not change the files there. Those that are no longer needed are removed after 30 days.' })),
+  [['Stop saving there', () => drive.stop()], state === 'sign-in' ? ['Reconnect', connectDrive] : ['Save now', () => drive.sync()], ['Close', null, true]])
+}
+
+// ----- Reminders -----
+
 function offerBackup() {
-  if (!store.backupDue()) return clearNotice('backup')
+  if (drive.recent || !store.backupDue()) return clearNotice('backup')
   notice('backup', store.backup.last
     ? `Your last backup is from ${new Date(store.backup.last).toLocaleDateString()}. Your outline is only stored in this browser.`
     : 'Your outline is only stored in this browser. Download a backup to keep it safe.',
@@ -1034,23 +1082,41 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) offe
 store.onFail = failed => failed
   ? notice('storage', 'Your changes are not being saved, because the browser storage is full or blocked. Download a backup now.', [['Download backup', download]])
   : clearNotice('storage')
-// Another tab changed the outline. Items are numbered by position after they
-// are loaded, which is how the page and the cursor find their place again.
-store.onOther = other => {
-  const place = id => { const i = core.indexOf(state, id); return i < 0 ? null : i }
-  const zoomed = core.zoomIndex(state), c = core.getCursor(state)
+if (store.failed) store.onFail(true)
+// Another tab changed the outline, and the items have new numbers. `again`
+// gives the new number of an item, which is how the page and the cursor find
+// their place.
+store.busy = () => $('dialog').open || !$('menu').hidden || suggest.open || composing || !!press
+store.onOther = (other, again) => {
+  const focused = document.activeElement?.closest('#outline, #title')
+  if (focused) syncCursor()
+  const key = k => {
+    const ids = String(k).split('.').map(id => again(Number(id)))
+    return ids.includes(null) ? null : asKey(ids.join('.'))
+  }
+  const zoomed = core.zoomOf(state), zoom = zoomed === null ? null : again(zoomed), c = core.getCursor(state)
   let next = shown.hideDone ? core.step(other, cmd.toggleHideDone()) : other
-  if (zoomed !== null) next = core.step(next, cmd.zoomTo(zoomed))
+  if (zoom !== null) next = core.step(next, cmd.zoomTo(zoom))
   if (shown.query) next = core.step(next, cmd.search(shown.query))
-  if (c && typeof c.id === 'number' && place(c.id) !== null) next = core.step(next, cmd.setCursor({ ...c, id: place(c.id) }))
+  if (c) {
+    const at = 'anchor' in c ? { anchor: key(c.anchor), head: key(c.head) } : { ...c, id: key(c.id) }
+    if (!Object.values(at).includes(null)) next = core.step(next, cmd.setCursor(at))
+  }
   state = next
   for (const row of rows.values()) row.remove()
   rows.clear()
-  const focused = document.activeElement?.closest('#outline, #title')
   history.replaceState({ zoom: core.zoomOf(state) }, '')
   draw()
   if (focused) placeCursor()
 }
+// A tab that was open since before an update still stored the outline in the
+// old place.
+store.onLate = () => {
+  const late = store.late()
+  if (late) notice('late', 'Another tab with an older version of this page changed the outline, and those changes are not here. Download them, then reload that tab.',
+    [['Download them', () => { saveFile('bulletproof-other-tab.opml', late.text); late.forget() }], ['Discard them', late.forget]])
+}
+store.onLate()
 
 // Another tab noted that time is passing.
 store.onSeen = at => { state = core.step(state, core.timing.here(), at) }
@@ -1123,7 +1189,7 @@ function pass(gap) {
   const next = core.step(state, core.timing.tock(gap, wall(now)), now)
   if (next === state) return
   state = next
-  store.changed(state)
+  store.changed()
   if (seen === null || now - seen <= gap) return
   draw()
   if (now - seen > AWAY && core.panel(state, wall(now)).tracking) wasAway(seen)
@@ -1153,7 +1219,7 @@ function own() {
   const old = store.oldTimer()
   if (old) {
     state = core.takeOver(state, old.last, old.pending)
-    store.changed(state)
+    store.changed()
   }
   pass(CLOSED)
   if (old) store.dropOldTimer()
@@ -1165,9 +1231,9 @@ function leave() {
   const now = Date.now(), seen = core.lastSeen(state)
   if (store.owner && seen !== null && now - seen >= 1000 && now - seen <= AWAY) {
     state = core.step(state, core.timing.here(), now)
-    store.changed(state)
+    store.changed()
   }
-  store.flush()
+  return store.leave()
 }
 addEventListener('pagehide', leave)
 document.addEventListener('visibilitychange', () => { if (document.hidden) leave() })
@@ -1182,9 +1248,9 @@ watchForUpdates({
   // A session can beep only after a click on the page, so it is not interrupted.
   ready: () => !$('dialog').open && $('menu').hidden && !suggest.open && !composing && !press && !pane.now().session
     && !notices.has('away') && document.activeElement !== $('search') && !document.activeElement?.closest?.('.pane'),
-  place() {
+  async place() {
     syncCursor()
-    leave()
+    await leave()
     if (!store.safe) return null
     const c = shown.cursor
     return {
@@ -1213,7 +1279,7 @@ if (before) goBack(before)
 setInterval(beat, 1000)
 history.replaceState({ zoom: core.zoomOf(state) }, '')
 if (store.damaged !== null) {
-  notice('damaged', 'The saved outline could not be read, so this is an empty one. The damaged data has been kept.',
+  notice('damaged', 'The saved outline could not be read, at least not all of it. The damaged data has been kept.',
     [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])
 }
 offerBackup()
@@ -1221,6 +1287,9 @@ if (!before && !matchMedia('(pointer: coarse)').matches && core.count(state) ===
   run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
 }
 
+showDriveState()
+// Another device may have gone on with the session.
+await Promise.race([drive.started, new Promise(yes => setTimeout(yes, 5000))])
 if (navigator.locks) {
   navigator.locks.request('bulletproof.clock', { ifAvailable: true }, lock => {
     if (lock) { own(); return new Promise(() => {}) }

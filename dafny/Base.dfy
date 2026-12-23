@@ -7,8 +7,8 @@ module Base {
 
   // The length of a sequence as a native number. JavaScript engines cannot
   // hold a sequence this long, and if one ever could, the program stops here
-  // instead of computing a wrong answer. This is the only runtime check in the
-  // code base; nothing is assumed.
+  // instead of computing a wrong answer. The code of the log has a few more such
+  // checks (`expect`); nothing is assumed.
   method Len<T>(s: seq<T>) returns (n: u32)
     ensures n as int == |s|
   {

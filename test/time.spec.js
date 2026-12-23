@@ -1,10 +1,11 @@
-import { test, expect } from '@playwright/test'
+import { test, expect, stored, makeOlder } from './page.js'
 
 const row = (page, text) => page.locator('#outline .row').filter({ has: page.locator('.text').getByText(text, { exact: true }) })
 const pane = page => page.locator('#pane')
 const button = (page, name) => pane(page).getByRole('button', { name, exact: true })
 const texts = page => page.$$eval('#outline .row', all => all.map(r => '  '.repeat(r.getAttribute('aria-level') - 1) + r.querySelector('.text').textContent))
-const saved = page => page.evaluate(() => localStorage.getItem('bulletproof.outline'))
+const saved = async (page, meta = () => true) =>
+  JSON.stringify(Object.values(await stored(page)).map(({ n, tab, ...v }) => ({ ...v, meta: v.meta?.filter(([k]) => meta(k)) })))
 
 const NOON = new Date('2026-12-15T12:00:00')
 const plan = 'Garden\n\tSpring\n\t\tDig the beds\n\t\tPlant bulbs\n\t\t\tBuy them\n\t\t\tPut them in\n\t\tWater\nHouse'
@@ -190,7 +191,7 @@ test('only one tab counts', async ({ page, context }) => {
   await expect(row(page, 'Water them')).toBeVisible()
   await page.clock.runFor(60000)
   await expect(row(page, 'Dig the beds').locator('.time')).toHaveText(/^3:0\d$/)
-  expect(await saved(page)).toContain('Water them')
+  await expect.poll(() => saved(page)).toContain('Water them')
 })
 
 test('cut items keep their time once, and copies have none', async ({ page }) => {
@@ -224,27 +225,24 @@ test('nothing is saved while time just passes, and other tabs keep their undo hi
   await other.clock.runFor(1000)
   await expect(row(page, 'Water them')).toBeVisible()
   await page.clock.runFor(2000)
-  const before = await saved(page)
+  const before = await saved(page), still = await saved(page, k => k !== 'own-seen')
   await page.clock.runFor(50000)
   expect(await saved(page)).toBe(before)
   await page.clock.runFor(60000)
-  const after = await saved(page)
-  expect(after).not.toBe(before)
-  const still = text => text.replace(/ _meta-own-seen="\d+"/, '')
-  expect(still(after)).toBe(still(before))
+  await expect.poll(() => saved(page)).not.toBe(before)
+  expect(await saved(page, k => k !== 'own-seen')).toBe(still)
   await other.keyboard.press('Control+Z')
   await expect(row(other, 'Water')).toBeVisible()
   // Both tabs show the same time, and neither keeps it anywhere else.
   await expect(row(other, 'Dig the beds').locator('.time')).toHaveText(/^1:5\d$/)
-  expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(['bulletproof.backup', 'bulletproof.outline', 'bulletproof.pane', 'bulletproof.view'])
+  expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(['bulletproof.backup', 'bulletproof.pane', 'bulletproof.view'])
 })
 
 test('a session from an older version goes on after the update', async ({ page }) => {
   await session(page)
   await page.clock.runFor(1000)
-  await page.goto('about:blank')
   // Older versions kept the last 20 seconds outside of the outline.
-  await page.goto('/LICENSE.txt')
+  await makeOlder(page)
   await page.evaluate(() => {
     const text = localStorage.getItem('bulletproof.outline')
     localStorage.setItem('bulletproof.outline', text.replace(/ _meta-own-(since|seen)="\d+"/g, ''))

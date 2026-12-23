@@ -950,6 +950,15 @@ module App {
     case Good(items) => Some(State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup))
   }
 
+  // The state for items that come from the log.
+  function FromItems(items: seq<Item>): (r: State)
+    requires WF(items) && Clean(items) && forall k :: 0 <= k < |items| ==> items[k].id == k
+    ensures Good(r) && (|items| > 0 ==> r.doc.items == items)
+  {
+    // An outline always has a line to type on.
+    if |items| == 0 then Fresh() else State(Doc(items, |items|), Nowhere, None, [], false, "", [], [], NoGroup)
+  }
+
   function Save(a: State): string
     requires Good(a)
   {

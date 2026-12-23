@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './page.js'
 import { readFile } from 'node:fs/promises'
 
 /** The rows on screen, indented by level. */

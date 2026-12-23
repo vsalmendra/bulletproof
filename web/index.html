@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="color-scheme" content="light dark">
 <meta name="description" content="An outliner that keeps your data in your browser.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self'; connect-src 'self' https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'">
 <meta name="version" content="">
 <title>Bulletproof</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -22,6 +22,9 @@
   </button>
   <button id="clock" type="button" aria-label="Time tracking" aria-expanded="false" aria-controls="pane">
     <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="11" r="6.5"/><path d="M10 7.5V11l2.3 1.6M8 2.5h4"/></svg><span id="clocktime"></span>
+  </button>
+  <button id="drive" type="button" hidden>
+    <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 15.5a3.5 3.5 0 0 1-.4-7 4.5 4.5 0 0 1 8.7-.6 3.8 3.8 0 0 1-.3 7.6z"/></svg><span id="drivetext"></span>
   </button>
   <button id="completed" type="button" >Hide done</button>
   <button id="more" type="button" aria-haspopup="menu" aria-label="Menu">
