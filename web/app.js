@@ -1,0 +1,826 @@
+// The user interface: draws the state, and turns keys, clicks, the clipboard,
+// files and browser storage into commands. What the commands do is decided in
+// the Dafny code.
+import * as core from './core.js'
+import { command as cmd, fromDafny } from './core.js'
+import { store } from './store.js'
+
+const $ = id => document.getElementById(id)
+const el = (tag, props = {}, ...kids) => {
+  const e = Object.assign(document.createElement(tag), props)
+  e.append(...kids)
+  return e
+}
+const svg = d => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  s.setAttribute('viewBox', '0 0 20 20')
+  s.setAttribute('aria-hidden', 'true')
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
+  p.setAttribute('d', d)
+  s.append(p)
+  return s
+}
+const mac = /Mac|iPhone|iPad/.test(navigator.platform)
+const outline = $('outline')
+const titleBox = $('title')
+
+// ----- State -----
+
+let state = store.open()
+let shown = null // the last view that was drawn
+const rows = new Map() // item id -> row element
+
+/** Runs a command, then draws the result and places the cursor. */
+function run(c, { focus = true, zoomed = false } = {}) {
+  const before = core.zoomOf(state)
+  state = core.step(state, c)
+  const after = core.zoomOf(state)
+  if (after !== before && !zoomed) history.pushState({ zoom: after }, '')
+  draw()
+  if (after !== before) scrollTo(0, 0)
+  if (focus) placeCursor()
+  store.changed(state)
+}
+
+/** The items that a command applies to: the selected ones, or the current one. */
+function target() {
+  const c = shown.cursor
+  return !c ? null : 'anchor' in c ? [c.anchor, c.head] : [c.id, c.id]
+}
+
+// ----- Drawing -----
+
+function paint(box, text) {
+  const s = fromDafny(text)
+  if (box.shownText === text && box.textContent === s) return
+  const parts = core.segments(text)
+  const fits = box.childNodes.length === parts.length && parts.every((p, i) => {
+    const n = box.childNodes[i]
+    return n.textContent === p.text && (n.nodeType === 3 ? 'plain' : n.className) === p.kind
+  })
+  if (!fits) {
+    const at = document.activeElement === box ? caretIn(box) : null
+    box.replaceChildren(...parts.map(p => p.kind === 'plain' ? p.text : el('span', { className: p.kind, textContent: p.text })))
+    if (at) setCaret(box, at[1])
+  }
+  box.shownText = text
+}
+
+const textBox = label => {
+  const t = el('div', { className: 'text', spellcheck: true })
+  t.setAttribute('contenteditable', 'plaintext-only')
+  if (t.contentEditable !== 'plaintext-only') t.contentEditable = 'true'
+  t.setAttribute('role', 'textbox')
+  t.setAttribute('aria-label', label)
+  return t
+}
+
+function drawNote(row, body, item, cursor) {
+  const want = item.note.length > 0 || (cursor && cursor.id === item.id && cursor.field === 'note')
+  let note = body.querySelector('.note')
+  if (!want) { note?.remove(); return }
+  if (!note) {
+    note = el('textarea', { className: 'note', rows: 1 })
+    note.setAttribute('aria-label', 'Note')
+    body.append(note)
+    row.fresh = true
+  }
+  const s = fromDafny(item.note)
+  if (note.value !== s) { note.value = s; row.fresh = true }
+}
+
+const canGrow = CSS.supports('field-sizing', 'content')
+function growNotes(list) {
+  if (canGrow) return
+  const notes = list.map(r => r.querySelector('.note')).filter(Boolean)
+  for (const n of notes) n.style.height = 'auto'
+  const heights = notes.map(n => n.scrollHeight)
+  notes.forEach((n, i) => { n.style.height = heights[i] + 'px' })
+}
+
+function makeRow(id) {
+  const handle = el('div', { className: 'handle', title: 'Click to zoom in, drag to move' })
+  const fold = el('button', { className: 'fold', type: 'button', tabIndex: -1 }, svg('M7 3.5 14 10 7 16.5'))
+  const dots = el('button', { className: 'dots', type: 'button', tabIndex: -1, ariaLabel: 'Item menu' }, svg('M4 10h.01M10 10h.01M16 10h.01'))
+  const row = el('div', { className: 'row' }, dots, fold, handle, el('div', { className: 'body' }, textBox('Item')))
+  row.dataset.id = id
+  row.setAttribute('role', 'listitem')
+  return row
+}
+
+function draw() {
+  const v = core.view(state)
+  shown = v
+  const range = selectedRows(v)
+  const touched = []
+
+  let at = outline.firstChild
+  const keep = new Set()
+  for (const x of v.rows) {
+    keep.add(x.id)
+    let row = rows.get(x.id)
+    if (!row) { row = makeRow(x.id); rows.set(x.id, row) }
+    const look = `row${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}`
+    if (row.className !== look) row.className = look
+    if (row.level !== x.level) {
+      row.level = x.level
+      row.style.setProperty('--level', x.level)
+      row.setAttribute('aria-level', x.level + 1)
+    }
+    const fold = row.children[1]
+    fold.hidden = !x.parent
+    fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
+    fold.setAttribute('aria-expanded', !x.collapsed)
+    const body = row.lastChild
+    paint(body.firstChild, x.text)
+    drawNote(row, body, x, v.cursor)
+    if (row !== at) outline.insertBefore(row, at)
+    else at = at.nextSibling
+    if (row.fresh) { touched.push(row); row.fresh = false }
+  }
+  while (at) { const next = at.nextSibling; at.remove(); at = next }
+  for (const id of rows.keys()) if (!keep.has(id)) rows.delete(id)
+  growNotes(touched)
+
+  // The zoomed item is the heading of the page.
+  titleBox.hidden = !v.title
+  if (v.title) {
+    if (titleBox.dataset.id !== String(v.title.id)) {
+      titleBox.replaceChildren(textBox('Title'))
+      titleBox.dataset.id = v.title.id
+    }
+    titleBox.className = v.title.done ? 'done' : ''
+    paint(titleBox.firstChild, v.title.text)
+    drawNote(titleBox, titleBox, v.title, v.cursor)
+    growNotes([titleBox])
+  } else { titleBox.replaceChildren(); delete titleBox.dataset.id }
+
+  const crumbs = [el('button', { type: 'button', className: 'home', textContent: 'Home', onclick: () => zoom(null) })]
+  for (const c of v.title ? v.crumbs : []) {
+    crumbs.push(el('span', { className: 'sep', textContent: '›' }),
+      el('button', { type: 'button', textContent: fromDafny(c.text) || 'Untitled', onclick: () => zoom(c.id) }))
+  }
+  if (v.title) crumbs.push(el('span', { className: 'sep', textContent: '›' }))
+  $('crumbs').replaceChildren(...crumbs)
+  document.title = v.title ? `${fromDafny(v.title.text) || 'Untitled'} – Bulletproof` : 'Bulletproof'
+
+  if (document.activeElement !== $('search') && $('search').value !== v.query) $('search').value = v.query
+  $('completed').textContent = v.hideDone ? 'Show done' : 'Hide done'
+  $('completed').title = `${v.hideDone ? 'Show' : 'Hide'} completed items (${mac ? '⌘' : 'Ctrl+'}O)`
+  $('empty').hidden = v.rows.length > 0
+  $('empty').textContent = v.query ? 'Nothing matches this search.'
+    : v.hideDone && core.count(state) > 0 ? 'Nothing to show. Completed items are hidden.' : 'Nothing here yet.'
+}
+
+/** Rows that belong to the selected items, including what is nested in them. */
+function selectedRows(v) {
+  const c = v.cursor
+  const r = new Set()
+  if (!c || !('anchor' in c)) return r
+  let i = v.rows.findIndex(x => x.id === c.anchor), j = v.rows.findIndex(x => x.id === c.head)
+  if (i > j) [i, j] = [j, i]
+  if (i < 0) return r
+  const top = Math.min(...v.rows.slice(i, j + 1).map(x => x.level))
+  while (v.rows[i].level > top) i--
+  while (j + 1 < v.rows.length && v.rows[j + 1].level > top) j++
+  for (let k = i; k <= j; k++) r.add(v.rows[k].id)
+  return r
+}
+
+// ----- The cursor in the page -----
+
+const idOf = node => { const r = node?.closest?.('[data-id]'); return r ? Number(r.dataset.id) : null }
+const boxOf = (id, field = 'text') => {
+  const holder = shown.title?.id === id ? titleBox : rows.get(id)
+  return holder?.querySelector('.' + field) ?? null
+}
+
+/** Start and end of the selection in a text, in UTF-16 units. */
+function caretIn(box) {
+  if (box.tagName === 'TEXTAREA') return [box.selectionStart, box.selectionEnd]
+  const s = getSelection()
+  if (!s.rangeCount || !box.contains(s.anchorNode)) return [0, 0]
+  const r = s.getRangeAt(0)
+  const before = document.createRange()
+  before.selectNodeContents(box)
+  before.setEnd(r.startContainer, r.startOffset)
+  const a = before.toString().length
+  return [a, a + r.toString().length]
+}
+
+function setCaret(box, units) {
+  if (box.tagName === 'TEXTAREA') { box.setSelectionRange(units, units); return }
+  const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+  let node = null, n = units
+  while (walk.nextNode()) {
+    node = walk.currentNode
+    if (n <= node.length) break
+    n -= node.length
+  }
+  if (node) getSelection().collapse(node, Math.min(n, node.length))
+  else getSelection().collapse(box, 0)
+}
+
+function placeCursor() {
+  const c = shown.cursor
+  if (!c) { if (outline.contains(document.activeElement)) document.activeElement.blur(); return }
+  if ('anchor' in c) {
+    getSelection().removeAllRanges()
+    outline.focus({ preventScroll: true })
+    rows.get(c.head)?.scrollIntoView({ block: 'nearest' })
+    return
+  }
+  const box = boxOf(c.id, c.field)
+  if (!box) return
+  box.focus({ preventScroll: true })
+  setCaret(box, core.toUnits(box.value ?? box.textContent, c.pos))
+  reveal(box)
+}
+
+function reveal(box) {
+  const r = box.getBoundingClientRect()
+  const bottom = (visualViewport?.height ?? innerHeight) - 56
+  if (r.top < 56) scrollBy(0, r.top - 70)
+  else if (r.bottom > bottom) scrollBy(0, Math.min(r.bottom - bottom + 14, r.top - 70))
+}
+
+/** Where the cursor is in the page, as the application describes it. */
+function pageCursor() {
+  const box = document.activeElement
+  if (!box?.matches?.('.text, .note')) return null
+  const s = box.value ?? box.textContent
+  const [a, b] = caretIn(box)
+  return { id: idOf(box), field: box.matches('.note') ? 'note' : 'text', pos: core.toPoints(s, b), from: core.toPoints(s, a), box, a, b, length: s.length }
+}
+
+/** Tells the application where the cursor is before a command that keeps it. */
+function syncCursor() {
+  const p = pageCursor()
+  if (p) { state = core.step(state, cmd.setCursor(p)); shown.cursor = core.getCursor(state) }
+}
+
+document.addEventListener('focusin', e => {
+  document.body.classList.toggle('editing', !!e.target.closest?.('#outline, #title'))
+  if (!e.target.matches?.('.text, .note')) return
+  const id = idOf(e.target), field = e.target.matches('.note') ? 'note' : 'text'
+  const c = shown.cursor
+  if (c && c.id === id && c.field === field) return
+  state = core.step(state, cmd.setCursor({ id, field, pos: 0 }))
+  // Leaving an empty note removes it, and leaving a selection clears it.
+  const wasSpecial = c && ('anchor' in c || c.field === 'note')
+  if (wasSpecial || shown.query) draw()
+  else shown.cursor = core.getCursor(state)
+})
+document.addEventListener('focusout', e => {
+  if (!e.relatedTarget) setTimeout(() => {
+    if (!document.activeElement?.closest?.('#outline, #title')) document.body.classList.remove('editing')
+  })
+})
+
+// ----- Typing -----
+
+let composing = false
+let lastTyped = 0
+
+function typed(box) {
+  const id = idOf(box)
+  const now = Date.now()
+  const join = now - lastTyped < 1200
+  lastTyped = now
+  const s = box.value ?? box.textContent
+  const pos = core.toPoints(s, caretIn(box)[1])
+  if (box.matches('.note')) state = core.step(state, cmd.setNote(id, s, pos, join))
+  else state = core.step(state, cmd.setText(id, s, pos, join))
+  const v = core.view(state)
+  shown.cursor = v.cursor
+  const x = v.title?.id === id ? v.title : v.rows.find(r => r.id === id)
+  const old = shown.title?.id === id ? shown.title : shown.rows.find(r => r.id === id)
+  if (x && old) { old.text = x.text; old.note = x.note }
+  if (x && box.matches('.text')) {
+    if (!composing) paint(box, x.text)
+    if (box.parentNode === titleBox) document.title = `${fromDafny(x.text) || 'Untitled'} – Bulletproof`
+  } else growNotes([box.parentNode])
+  store.changed(state)
+}
+
+document.addEventListener('input', e => { if (e.target.matches?.('.text, .note')) typed(e.target) })
+document.addEventListener('compositionstart', () => { composing = true })
+document.addEventListener('compositionend', e => {
+  composing = false
+  if (e.target.matches?.('.text')) typed(e.target)
+})
+
+// Touch keyboards do not always report keys, so editing that changes the
+// structure is also caught here.
+document.addEventListener('beforeinput', e => {
+  if (!e.target.matches?.('.text')) {
+    if (e.target.matches?.('.note') && /^history/.test(e.inputType)) { e.preventDefault(); run(e.inputType === 'historyUndo' ? cmd.undo() : cmd.redo()) }
+    return
+  }
+  const type = e.inputType
+  if (type === 'insertParagraph' || type === 'insertLineBreak') { e.preventDefault(); actions.enter() }
+  else if (type === 'historyUndo') { e.preventDefault(); actions.undo() }
+  else if (type === 'historyRedo') { e.preventDefault(); actions.redo() }
+  else if (type.startsWith('format') || type === 'insertFromDrop' || type === 'deleteByDrag') e.preventDefault()
+})
+
+// ----- What keys and buttons do -----
+
+const onRun = make => () => { syncCursor(); const t = target(); if (t) run(make(...t)) }
+
+const actions = {
+  enter() { const p = pageCursor(); if (p) run(cmd.enter(p.id, p.from, p.pos)) },
+  indent: onRun(cmd.indent),
+  outdent: onRun(cmd.outdent),
+  moveUp: onRun(cmd.moveUp),
+  moveDown: onRun(cmd.moveDown),
+  delete: onRun(cmd.delete),
+  duplicate: onRun(cmd.duplicate),
+  toggleDone: onRun(cmd.toggleDone),
+  undo() { lastTyped = 0; run(cmd.undo()) },
+  redo() { lastTyped = 0; run(cmd.redo()) },
+  note() {
+    const p = pageCursor()
+    if (!p) return
+    if (p.field === 'note') run(cmd.setCursor({ id: p.id, field: 'text', pos: 1e9 }))
+    else run(cmd.setCursor({ id: p.id, field: 'note', pos: 1e9 }))
+  },
+  fold(collapsed) {
+    syncCursor()
+    const t = target()
+    if (t) run(cmd.setCollapsed(t[1], collapsed ?? !shown.rows.find(r => r.id === t[1])?.collapsed))
+  },
+  zoomIn() { const t = target(); if (t) { syncCursor(); zoom(t[1], true) } },
+  zoomOut() { if (shown.title) run(cmd.zoomOut()) },
+  home() { zoom(null) },
+  hideDone() { syncCursor(); run(cmd.toggleHideDone()) },
+  search() { $('search').focus(); $('search').select() },
+}
+
+function zoom(id, focus = false) {
+  if (id === core.zoomOf(state)) return
+  run(cmd.zoomTo(id), { focus })
+}
+
+addEventListener('popstate', e => run(cmd.zoomTo(e.state?.zoom ?? null), { zoomed: true, focus: false }))
+
+/** Whether the caret is on the first or last line of a text that wraps. */
+function onEdgeLine(p, down) {
+  if (p.a !== p.b) return false
+  if (p.field === 'note') return down ? !p.box.value.slice(p.b).includes('\n') : !p.box.value.slice(0, p.a).includes('\n')
+  const s = getSelection()
+  const spots = s.rangeCount ? s.getRangeAt(0).getClientRects() : []
+  if (!spots.length) return true
+  const spot = spots[down ? spots.length - 1 : 0], box = p.box.getBoundingClientRect()
+  return down ? spot.bottom > box.bottom - spot.height * 0.8 : spot.top < box.top + spot.height * 0.8
+}
+
+function caretX(p) {
+  const s = getSelection()
+  const spot = p.field === 'text' && s.rangeCount ? s.getRangeAt(0).getClientRects()[0] : null
+  return spot?.left ?? p.box.getBoundingClientRect().left
+}
+
+function goTo(p, down, x) {
+  const boxes = [...(shown.title ? titleBox.querySelectorAll('.text, .note') : []), ...outline.querySelectorAll('.text, .note')]
+  const next = boxes[boxes.indexOf(p.box) + (down ? 1 : -1)]
+  if (!next) return
+  next.focus({ preventScroll: true })
+  const size = (next.value ?? next.textContent).length
+  if (x === null) setCaret(next, down ? 0 : size)
+  else if (next.matches('.note')) setCaret(next, down ? 0 : size)
+  else {
+    const r = next.getBoundingClientRect()
+    const y = down ? r.top + 8 : r.bottom - 8
+    reveal(next)
+    const spot = document.caretPositionFromPoint?.(x, y) ?? document.caretRangeFromPoint?.(x, y)
+    const node = spot?.offsetNode ?? spot?.startContainer
+    if (node && next.contains(node)) getSelection().collapse(node, spot.offset ?? spot.startOffset)
+    else setCaret(next, x > r.left + 4 ? size : 0)
+  }
+  reveal(next)
+}
+
+document.addEventListener('keydown', e => {
+  if (e.isComposing || e.keyCode === 229 || $('dialog').open || !$('menu').hidden) return
+  const { key, code, shiftKey: shift, altKey: alt } = e
+  const mod = mac ? e.metaKey : e.ctrlKey
+  const other = mac ? e.ctrlKey : e.metaKey
+  const done = f => { e.preventDefault(); f() }
+  // What Workflowy calls Alt+Shift on Windows is Command+Shift on a Mac.
+  const altish = mac ? mod && !alt : alt && !mod
+
+  // Anywhere.
+  if (mod && !alt && !other) {
+    if (code === 'KeyZ') return done(shift ? actions.redo : actions.undo)
+    if (code === 'KeyY' && !shift) return done(actions.redo)
+    if (code === 'KeyO' && !shift) return done(actions.hideDone)
+    if (code === 'KeyS' && !shift) return done(() => store.flush())
+    if (key === "'") return done(actions.home)
+    if (key === '/') return done(showHelp)
+  }
+  if (altish && !shift && code === 'Comma') return done(actions.zoomOut)
+  if (e.target === $('search')) return searchKey(e)
+  if (e.target.closest?.('button, a, select')) return
+
+  const range = shown.cursor && 'anchor' in shown.cursor && document.activeElement === outline
+  const p = pageCursor()
+  if (key === 'Escape') {
+    if (range) return done(() => run(cmd.setCursor({ id: shown.cursor.head, field: 'text', pos: 1e9 })))
+    return done(actions.search)
+  }
+  if (!p && !range) return
+  if (mod && !other && !alt) {
+    if (key === 'Enter' && !shift) return done(actions.toggleDone)
+    if (key === 'Backspace' && shift) return done(actions.delete)
+    if (key === 'ArrowUp' && !shift) return done(() => actions.fold(true))
+    if (key === 'ArrowDown' && !shift) return done(() => actions.fold(false))
+  }
+  if (e.ctrlKey && code === 'Space') return done(() => actions.fold())
+  if (altish && !shift && code === 'Period') return done(actions.zoomIn)
+  if ((altish && shift) || (alt && !mod && !shift)) {
+    if (key === 'ArrowUp') return done(actions.moveUp)
+    if (key === 'ArrowDown') return done(actions.moveDown)
+  }
+  if (altish && shift && code === 'KeyD') return done(actions.duplicate)
+  if (key === 'Tab' && !mod && !alt) {
+    if (p?.field === 'note') return
+    return done(shift ? actions.outdent : actions.indent)
+  }
+
+  if (range) {
+    if (shift && (key === 'ArrowDown' || key === 'ArrowUp')) return done(() => run(cmd.extend(key === 'ArrowDown')))
+    if (key === 'ArrowDown' || key === 'ArrowUp' || key === 'Enter') {
+      return done(() => run(cmd.setCursor({ id: shown.cursor.head, field: 'text', pos: 1e9 })))
+    }
+    if (key === 'Backspace' || key === 'Delete') return done(actions.delete)
+    if (mod && code === 'KeyA') {
+      const top = shown.rows
+      if (top.length) return done(() => run(cmd.setCursor({ anchor: top[0].id, head: top[top.length - 1].id })))
+    }
+    return
+  }
+
+  if (p.field === 'note') {
+    if ((key === 'Enter' && shift) || (key === 'Backspace' && p.length === 0)) return done(actions.note)
+  } else {
+    if (key === 'Enter' && shift) return done(actions.note)
+    if (key === 'Enter' && !mod && !alt) return done(actions.enter)
+    if (key === 'Backspace' && p.a === 0 && p.b === 0 && !mod) return done(() => run(cmd.backspace(p.id)))
+    if (key === 'Delete' && p.a === p.length && !mod) return done(() => run(cmd.deleteForward(p.id)))
+    if (mod && code === 'KeyA' && p.a === 0 && p.b === p.length && p.box.parentNode !== titleBox) {
+      return done(() => run(cmd.setCursor({ anchor: p.id, head: p.id })))
+    }
+    if (shift && !mod && !alt && (key === 'ArrowUp' || key === 'ArrowDown') && p.box.parentNode !== titleBox) {
+      return done(() => { syncCursor(); run(cmd.extend(key === 'ArrowDown')) })
+    }
+  }
+  if (!shift && !mod && !alt) {
+    if (key === 'ArrowUp' && onEdgeLine(p, false)) return done(() => goTo(p, false, caretX(p)))
+    if (key === 'ArrowDown' && onEdgeLine(p, true)) return done(() => goTo(p, true, caretX(p)))
+    if (key === 'ArrowLeft' && p.a === 0 && p.b === 0) return done(() => goTo(p, false, null))
+    if (key === 'ArrowRight' && p.a === p.length) return done(() => goTo(p, true, null))
+  }
+})
+
+// ----- Clipboard -----
+
+const OWN = 'application/x-bulletproof'
+
+function copyOut(e, cut) {
+  if (e.target === $('search') || $('dialog').open) return
+  const p = pageCursor()
+  if (p ? p.a !== p.b : !(shown.cursor && 'anchor' in shown.cursor)) return // text is selected
+  const t = p ? [p.id, p.id] : target()
+  const clip = core.copy(state, ...t)
+  if (!clip) return
+  e.preventDefault()
+  e.clipboardData.setData('text/plain', clip.plain)
+  e.clipboardData.setData('text/html', clip.html)
+  e.clipboardData.setData(OWN, clip.own)
+  if (cut) actions.delete()
+}
+document.addEventListener('copy', e => copyOut(e, false))
+document.addEventListener('cut', e => copyOut(e, true))
+
+document.addEventListener('paste', e => {
+  if (e.target.closest?.('#search, .note, dialog, select')) return
+  const data = e.clipboardData
+  const parts = [data.getData(OWN), data.getData('text/html'), data.getData('text/plain')]
+  if (!parts.some(Boolean)) return
+  e.preventDefault()
+  lastTyped = 0
+  try {
+    const p = pageCursor()
+    if (p) return run(cmd.paste(p.id, p.from, p.pos, ...parts))
+    if (!shown.cursor) state = core.step(state, cmd.addLast())
+    const c = core.getCursor(state)
+    run(cmd.paste(c.id ?? c.head, 1e9, 1e9, ...parts))
+  } catch (error) {
+    console.error(error)
+    notice('paste', 'This could not be pasted. Nothing was changed.', [['Close', () => {}]])
+  }
+})
+
+// ----- Mouse and touch -----
+
+let press = null // a press on a bullet, which may become a drag
+let sweep = null // a press in a text, which may become a selection of items
+
+document.addEventListener('pointerdown', e => {
+  if (!$('menu').hidden && !e.target.closest('#menu')) closeMenu()
+  if (e.button !== 0) return
+  const handle = e.target.closest('.handle')
+  if (handle) {
+    e.preventDefault()
+    press = { id: idOf(handle), x: e.clientX, y: e.clientY, pointer: e.pointerId, drag: false }
+    return
+  }
+  const text = e.target.closest('#outline .text')
+  if (!text) return
+  const c = shown.cursor
+  if (e.shiftKey && c) {
+    e.preventDefault()
+    run(cmd.setCursor({ anchor: c.anchor ?? c.id, head: idOf(text) }))
+  } else if (e.pointerType === 'mouse') sweep = { id: idOf(text), head: null }
+})
+// The browser would otherwise move the focus after a shift-click.
+document.addEventListener('mousedown', e => {
+  if (e.target.closest('.handle, #touchbar') || (e.shiftKey && e.target.closest('#outline .text'))) e.preventDefault()
+})
+
+document.addEventListener('pointermove', e => {
+  if (press) return dragOver(e)
+  if (!sweep || !(e.buttons & 1)) { sweep = null; return }
+  const row = document.elementFromPoint(e.clientX, e.clientY)?.closest('#outline .row')
+  const id = row && idOf(row)
+  if (id === null || (id === sweep.id && sweep.head === null) || id === sweep.head) return
+  sweep.head = id
+  run(cmd.setCursor({ anchor: sweep.id, head: id }))
+})
+
+document.addEventListener('pointerup', () => {
+  sweep = null
+  if (!press) return
+  const { id, drag, drop, x, y } = press
+  endDrag()
+  if (!drag) zoom(id)
+  else if (drop) run(cmd.moveTo(x ?? id, y ?? id, drop.id, drop.place))
+})
+document.addEventListener('pointercancel', () => { sweep = null; endDrag() })
+
+function endDrag() {
+  press = null
+  $('drop')?.remove()
+  outline.querySelectorAll('.dragged').forEach(r => r.classList.remove('dragged'))
+}
+
+function dragOver(e) {
+  if (e.pointerId !== press.pointer) return
+  if (!press.drag) {
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return
+    press.drag = true
+    // Dragging one of the selected items drags all of them.
+    const picked = selectedRows(shown)
+    const c = shown.cursor
+    ;[press.x, press.y] = picked.has(press.id) ? [c.anchor, c.head] : [press.id, press.id]
+    const moving = picked.has(press.id) ? picked : selectedRows({ ...shown, cursor: { anchor: press.id, head: press.id } })
+    press.moving = moving
+    for (const id of moving) rows.get(id)?.classList.add('dragged')
+  }
+  press.drop = null
+  const list = [...outline.children]
+  const row = list.find(r => r.getBoundingClientRect().bottom > e.clientY) ?? list.at(-1)
+  let line = $('drop')
+  if (!row || press.moving.has(idOf(row))) { line?.remove(); return }
+  const x = shown.rows.find(r => r.id === idOf(row))
+  const box = row.getBoundingClientRect()
+  const start = row.querySelector('.handle').getBoundingClientRect().left
+  const place = e.clientY < box.top + box.height / 2 ? 'Before'
+    : (x.parent && !x.collapsed) || e.clientX > start + 34 ? 'Inside' : 'Following'
+  press.drop = { id: x.id, place }
+  if (!line) { line = el('div', { id: 'drop' }); outline.append(line); outline.style.position = 'relative' }
+  const home = outline.getBoundingClientRect()
+  const left = start - home.left + (place === 'Inside' ? 30 : 4)
+  line.style.left = left + 'px'
+  line.style.width = Math.max(40, home.width - left) + 'px'
+  line.style.top = (place === 'Before' ? box.top : box.bottom) - home.top - 1 + 'px'
+  if (e.clientY < 80) scrollBy(0, -12)
+  else if (e.clientY > innerHeight - 40) scrollBy(0, 12)
+}
+
+document.addEventListener('click', e => {
+  const fold = e.target.closest('.fold')
+  if (fold) {
+    const id = idOf(fold)
+    syncCursor()
+    return run(cmd.setCollapsed(id, !shown.rows.find(r => r.id === id).collapsed), { focus: false })
+  }
+  const dots = e.target.closest('.dots')
+  if (dots) return rowMenu(idOf(dots), dots)
+  if (!e.shiftKey && getSelection().isCollapsed) {
+    const link = e.target.closest('.text .link')
+    if (link) return void open(link.textContent, '_blank', 'noopener,noreferrer')
+    const tag = e.target.closest('.text .tag')
+    if (tag) { $('search').value = tag.textContent; return search() }
+  }
+  const act = e.target.closest('#touchbar button')
+  if (act) actions[act.dataset.do]()
+})
+document.addEventListener('dragstart', e => { if (e.target.closest?.('#outline, #title')) e.preventDefault() })
+
+$('add').onclick = () => run(cmd.addLast())
+$('completed').onclick = actions.hideDone
+
+// ----- Search -----
+
+let searchWait = 0
+function search() {
+  clearTimeout(searchWait)
+  if ($('search').value === shown.query) return
+  run(cmd.search($('search').value), { focus: false })
+}
+$('search').addEventListener('input', () => {
+  clearTimeout(searchWait)
+  searchWait = setTimeout(search, core.count(state) > 3000 ? 250 : 60)
+})
+$('search').addEventListener('focus', () => {
+  // An item stays visible during a search while it is being edited.
+  if (shown.cursor) { state = core.step(state, cmd.setCursor(null)); draw() }
+})
+function searchKey(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault()
+    $('search').value = ''
+    search()
+    $('search').blur()
+    if (shown.rows.length) run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
+  } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
+    e.preventDefault()
+    search()
+    if (shown.rows.length) run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
+  }
+}
+
+// ----- Menus -----
+
+let menuFrom = null
+function openMenu(anchor, entries) {
+  const menu = $('menu')
+  menuFrom = anchor
+  menu.replaceChildren(...entries.map(x => {
+    if (x === '-') return el('hr')
+    if (x instanceof Node) return x
+    const b = el(x.href ? 'a' : 'button', x.href ? { href: x.href, target: '_blank', rel: 'noopener' } : { type: 'button' }, x.label)
+    b.setAttribute('role', 'menuitem')
+    if (x.keys) b.append(el('kbd', { textContent: x.keys }))
+    b.onclick = () => { closeMenu(); x.act?.() }
+    return b
+  }))
+  menu.hidden = false
+  const a = anchor.getBoundingClientRect(), m = menu.getBoundingClientRect()
+  menu.style.left = Math.max(8, Math.min(a.left, innerWidth - m.width - 8)) + 'px'
+  menu.style.top = (a.bottom + m.height + 12 > innerHeight ? Math.max(8, a.top - m.height - 4) : a.bottom + 4) + 'px'
+  menu.querySelector('button, a')?.focus({ preventScroll: true })
+}
+function closeMenu() { $('menu').hidden = true; menuFrom = null }
+document.addEventListener('keydown', e => {
+  const menu = $('menu')
+  if (menu.hidden) return
+  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); const from = menuFrom; closeMenu(); from?.focus() }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (e.target.tagName === 'SELECT') return
+    e.preventDefault()
+    const all = [...menu.querySelectorAll('button, a, select')]
+    all.at((all.indexOf(document.activeElement) + (e.key === 'ArrowDown' ? 1 : -1)) % all.length).focus()
+  }
+}, true)
+
+const keys = (win, onMac) => mac ? onMac : win
+
+function rowMenu(id, anchor) {
+  const x = shown.rows.find(r => r.id === id)
+  const picked = selectedRows(shown)
+  const t = picked.has(id) ? target() : [id, id]
+  openMenu(anchor, [
+    { label: x.done ? 'Uncomplete' : 'Complete', keys: keys('Ctrl+Enter', '⌘↩'), act: () => run(cmd.toggleDone(...t)) },
+    { label: x.note.length ? 'Edit note' : 'Add note', keys: keys('Shift+Enter', '⇧↩'), act: () => run(cmd.setCursor({ id, field: 'note', pos: 1e9 })) },
+    { label: 'Zoom in', keys: keys('Alt+.', '⌘.'), act: () => zoom(id) },
+    '-',
+    { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
+    { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
+    { label: 'Duplicate', keys: keys('Alt+Shift+D', '⌘⇧D'), act: () => run(cmd.duplicate(...t)) },
+    '-',
+    { label: 'Delete', keys: keys('Ctrl+Shift+⌫', '⌘⇧⌫'), act: () => run(cmd.delete(...t)) },
+  ])
+}
+
+$('more').onclick = () => {
+  if (!$('menu').hidden) return closeMenu()
+  const every = el('select', { onchange: () => store.setEvery(Number(every.value)) },
+    ...store.choices.map(([label, value]) => el('option', { textContent: label, value, selected: value === store.backup.every })))
+  openMenu($('more'), [
+    { label: 'Download backup', act: download },
+    { label: 'Restore from backup…', act: () => $('file').click() },
+    el('label', {}, 'Offer a backup', every),
+    '-',
+    { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
+    { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo },
+    '-',
+    { label: 'Keyboard shortcuts', keys: keys('Ctrl+/', '⌘/'), act: showHelp },
+    { label: 'Source code and license', href: 'https://github.com/vsalmendra/bulletproof' },
+    { label: 'Third-party notices', href: 'notices.txt' },
+  ])
+}
+
+function ask(title, body, buttons) {
+  const d = $('dialog')
+  d.replaceChildren(el('h2', { textContent: title }), body,
+    el('div', { className: 'actions' }, ...buttons.map(([label, act, main]) =>
+      el('button', { type: 'button', textContent: label, className: main ? 'main' : '', autofocus: !!main, onclick: () => { d.close(); act?.() } }))))
+  d.showModal()
+}
+
+function showHelp() {
+  const list = [
+    ['New item, or split at the cursor', 'Enter'], ['Indent, outdent', 'Tab, Shift+Tab'],
+    ['Note', keys('Shift+Enter', '⇧↩')], ['Complete', keys('Ctrl+Enter', '⌘↩')],
+    ['Move up or down', keys('Alt+Shift+↑ ↓', '⌘⇧↑ ↓')], ['Collapse, expand', keys('Ctrl+↑ ↓', '⌘↑ ↓')],
+    ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
+    ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
+    ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'],
+    ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
+  ]
+  ask('Keyboard shortcuts', el('dl', {}, ...list.flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })])), [['Close', null, true]])
+}
+
+// ----- Backup and restore -----
+
+function saveFile(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/x-opml' }))
+  el('a', { href: url, download: name }).click()
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+
+function download() {
+  const d = new Date()
+  const day = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-')
+  saveFile(`bulletproof-${day}.opml`, core.save(state))
+  store.backedUp()
+  offerBackup()
+}
+
+$('file').onchange = async () => {
+  const file = $('file').files[0]
+  $('file').value = ''
+  if (!file) return
+  let r
+  try { r = core.readBackup(await file.text()) } catch (error) { console.error(error); r = { error: 'The file could not be read.' } }
+  if (r.error) return ask('This file cannot be restored', el('p', { textContent: `${r.error} Your outline has not changed.` }), [['Close', null, true]])
+  const n = r.items.length
+  const items = k => `${k.toLocaleString()} ${k === 1 ? 'item' : 'items'}`
+  ask('Restore this backup?',
+    el('p', { textContent: `“${file.name}” has ${items(n)}. It replaces everything you have now (${items(core.count(state))}). You can undo this until you close the page.` }),
+    [['Cancel'], ['Restore', () => run(cmd.replace(r.items), { focus: false }), true]])
+}
+
+const notices = new Map()
+function notice(id, text, buttons) {
+  if (notices.get(id)?.text === text) return
+  clearNotice(id)
+  const box = el('div', { className: 'notice' }, el('p', { textContent: text }),
+    ...buttons.map(([label, act]) => el('button', { type: 'button', textContent: label, onclick: () => { clearNotice(id); act() } })))
+  notices.set(id, { text, box })
+  $('notices').append(box)
+}
+function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
+
+function offerBackup() {
+  if (!store.backupDue()) return clearNotice('backup')
+  notice('backup', store.backup.last
+    ? `Your last backup is from ${new Date(store.backup.last).toLocaleDateString()}. Your outline is only stored in this browser.`
+    : 'Your outline is only stored in this browser. Download a backup to keep it safe.',
+  [['Download backup', download], ['Later', () => { store.decline(); offerBackup() }]])
+}
+setInterval(offerBackup, 60000)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) offerBackup() })
+
+store.onFail = failed => failed
+  ? notice('storage', 'Your changes are not being saved, because the browser storage is full or blocked. Download a backup now.', [['Download backup', download]])
+  : clearNotice('storage')
+store.onOther = items => {
+  run(cmd.replace(items), { focus: false })
+}
+
+// ----- Start -----
+
+draw()
+history.replaceState({ zoom: core.zoomOf(state) }, '')
+if (store.damaged !== null) {
+  notice('damaged', 'The saved outline could not be read, so this is an empty one. The damaged data has been kept.',
+    [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])
+}
+offerBackup()
+if (!matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
+  run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
+}

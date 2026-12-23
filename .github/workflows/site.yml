@@ -1,0 +1,77 @@
+name: Site
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DAFNY_VERSION: 4.11.0
+  DAFNY_SHA256: a46a9ff7cdd720f7955854c78e95df13f4cfe6b80691b05f8654fe19e8267179
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install Dafny
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/dafny.zip" "https://github.com/dafny-lang/dafny/releases/download/v$DAFNY_VERSION/dafny-$DAFNY_VERSION-x64-ubuntu-22.04.zip"
+          echo "$DAFNY_SHA256  $RUNNER_TEMP/dafny.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/dafny.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/dafny" >> "$GITHUB_PATH"
+
+      - name: Install packages
+        run: npm ci
+
+      - name: Check the proofs
+        run: npm run verify
+
+      - name: Check that nothing is assumed without proof
+        run: npm run audit
+
+      - name: Generate the JavaScript and build the site
+        run: npm run build
+
+      - name: Test the generated code
+        run: npm test
+
+      - name: Test in a browser
+        run: |
+          npx playwright install --with-deps --only-shell chromium
+          npm run test:browser
+
+      - name: Keep the site for deployment
+        if: github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+          include-hidden-files: true
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
