@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -101,6 +101,7 @@ export const timing = {
   setLength: (id, minutes) => T.create_SetLength(num(id), num(minutes)),
   resetTimes: id => T.create_ResetTimes(num(id)),
   remove: id => T.create_DropItem(num(id)),
+  openDay: day => T.create_OpenDay(num(day)),
   track: (id, wall, now) => T.create_Track(num(id), num(wall), num(now)),
   pause: (wall, now) => T.create_Pause(num(wall), num(now)),
   begin: (id, wall, now) => T.create_Begin(num(id), num(wall), num(now)),
@@ -240,3 +241,39 @@ export const face = (ms, whole = false) => fromDafny(clock.Face(num(Math.trunc(m
 export const units = ms => fromDafny(clock.Units(num(ms)))
 export const dayText = wall => fromDafny(Dates.__default.DayText(num(wall)))
 export const clockText = wall => fromDafny(Dates.__default.ClockText(num(wall)))
+
+// ----- Calendar -----
+
+const calendar = Calendar.__default
+let foundIn = null, foundDays = null
+
+/** The items on each day, by the number of the day since 1970. */
+export function found(state) {
+  const items = app(state).dtor_doc.dtor_items
+  if (items !== foundIn) {
+    foundIn = items
+    foundDays = new Map()
+    for (const f of calendar.Find(items)) {
+      const day = f.dtor_day.toNumber()
+      if (!foundDays.has(day)) foundDays.set(day, [])
+      foundDays.get(day).push(f.dtor_id.toNumber())
+    }
+  }
+  return foundDays
+}
+/** The days whose page has something on it. */
+export const dayPages = state => new Set(Array.from(calendar.Pages(app(state).dtor_doc.dtor_items, num(0)), f => f.dtor_day.toNumber()))
+/** The day whose page is open, or null. */
+export const openDay = state => {
+  const r = option(api.RootRow(app(state)))
+  return r === null ? null : option(calendar.DayOfPage(app(state).dtor_doc.dtor_items[r.toNumber()]))?.toNumber() ?? null
+}
+/** The month that a day is in. */
+export function monthWith(day) {
+  const m = calendar.MonthWith(num(day))
+  return { year: m.dtor_year.toNumber(), month: m.dtor_month.toNumber(), first: m.dtor_first.toNumber(), count: m.dtor_count.toNumber(), weekday: m.dtor_weekday.toNumber() }
+}
+export const itemOf = (state, id) => {
+  const i = indexOf(state, id)
+  return i < 0 ? null : { ...item(app(state).dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(app(state), num(id)), item) }
+}

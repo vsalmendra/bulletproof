@@ -5,6 +5,7 @@ import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
 import { makePane } from './pane.js'
+import { makeCalendar } from './calendar.js'
 import { $, el, svg } from './dom.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -26,7 +27,7 @@ function run(c, { focus = true, zoomed = false } = {}) {
   const after = core.zoomOf(state)
   if (after !== before && !zoomed) history.pushState({ zoom: after }, '')
   draw()
-  if (after !== before) { scrollTo(0, 0); pane.arrived() }
+  if (after !== before) { scrollTo(0, 0); calendar.arrived(); pane.arrived() }
   if (focus) placeCursor()
   store.changed(state)
 }
@@ -131,6 +132,7 @@ function draw() {
   for (const id of rows.keys()) if (!keep.has(id)) rows.delete(id)
   growNotes(touched)
   pane.draw()
+  calendar.later()
 
   // The zoomed item is the heading of the page.
   titleBox.hidden = !v.title
@@ -291,6 +293,7 @@ function typed(box) {
     if (box.parentNode === titleBox) pane.title(`${fromDafny(x.text) || 'Untitled'} – Bulletproof`)
   } else growNotes([box.parentNode])
   pane.later()
+  calendar.later()
   store.changed(state)
 }
 
@@ -402,7 +405,7 @@ document.addEventListener('keydown', e => {
   const altish = mac ? mod && !alt : alt && !mod
 
   // Anywhere.
-  if (e.target.closest?.('#pane input')) return
+  if (e.target.closest?.('.pane input')) return
   if (mod && !alt && !other) {
     if (code === 'KeyZ') return done(shift ? actions.redo : actions.undo)
     if (code === 'KeyY' && !shift) return done(actions.redo)
@@ -488,7 +491,7 @@ let cutClip = null
 let pastedClip = null
 
 function copyOut(e, cut) {
-  if (e.target.closest?.('#search, #pane') || $('dialog').open) return
+  if (e.target.closest?.('#search, .pane') || $('dialog').open) return
   const p = pageCursor()
   if (p ? p.a !== p.b : !(shown.cursor && 'anchor' in shown.cursor)) return // text is selected
   const t = p ? [p.id, p.id] : target()
@@ -504,7 +507,7 @@ document.addEventListener('copy', e => copyOut(e, false))
 document.addEventListener('cut', e => copyOut(e, true))
 
 document.addEventListener('paste', e => {
-  if (e.target.closest?.('#search, #pane, .note, dialog, select')) return
+  if (e.target.closest?.('#search, .pane, .note, dialog, select')) return
   const data = e.clipboardData
   const parts = [data.getData(OWN), data.getData('text/html'), data.getData('text/plain')]
   if (!parts.some(Boolean)) return
@@ -731,6 +734,7 @@ $('more').onclick = () => {
     { label: 'Restore from backup…', act: () => $('file').click() },
     el('label', {}, 'Offer a backup', every),
     '-',
+    { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
     { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo },
     '-',
@@ -838,7 +842,7 @@ store.onOther = other => {
 
 const wall = (t = Date.now()) => Math.floor(t / 1000) - new Date(t).getTimezoneOffset() * 60
 
-const pane = makePane({
+const around = {
   get state() { return state },
   get rows() { return rows },
   get shown() { return shown },
@@ -846,7 +850,19 @@ const pane = makePane({
   wall,
   run(c, options) { run(c, { focus: false, ...options }) },
   zoom,
-})
+  today: () => Math.floor(wall() / 86400),
+  // One pane is open at a time.
+  opened() { calendar.set(false) },
+  get calendarOpen() { return calendar.open },
+}
+const calendar = makeCalendar(around)
+const pane = makePane(around)
+$('days').onclick = () => {
+  const open = !calendar.open
+  if (open) pane.close()
+  calendar.set(open)
+  pane.draw()
+}
 
 /** Shows the time every second, and saves it now and then. */
 let beats = 0

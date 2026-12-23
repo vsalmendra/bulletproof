@@ -1,5 +1,6 @@
 include "App.dfy"
 include "Entries.dfy"
+include "Calendar.dfy"
 
 // Time tracking and timed sessions on top of the outliner.
 //
@@ -15,6 +16,7 @@ module Timer {
   import opened Tasks
   import opened Entries
   import App
+  import Calendar
 
   // ----- More metadata keys -----
 
@@ -524,6 +526,7 @@ module Timer {
     | SetLength(id: nat, minutes: nat)
     | ResetTimes(id: nat)
     | DropItem(id: nat)                        // an item that need not be on the page
+    | OpenDay(day: nat)
     | Track(id: nat, wall: nat, now: nat)
     | Pause(wall: nat, now: nat)
     | Begin(id: nat, wall: nat, now: nat)
@@ -583,6 +586,7 @@ module Timer {
       var i := IndexOf(s, id);
       if i == |s| || End(s, i) - i == |s| then t
       else t.(app := App.Settle(App.Commit(t.app, Edits.Delete(t.app.doc, i, End(s, i)), t.app.cursor, App.NoGroup)))
+    case OpenDay(day) => t.(app := Calendar.OpenDay(t.app, day))
     case Track(id, wall, now) => StartTracking(t, id, wall, now)
     case Pause(wall, now) => StopTracking(t, wall, now)
     case Begin(id, wall, now) => StartSession(t, id, wall, now)
