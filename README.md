@@ -15,7 +15,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Mirrors: the same item in several places. See below.
 - Search that ignores case, in Latin, Greek and Cyrillic.
-- When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. It waits while a session is running. The undo history starts anew.
+- When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running. The undo history starts anew.
 - Undo and redo for everything, including a restore.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
@@ -26,6 +26,16 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
 Compared to Workflowy it leaves out sharing, sync, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+
+## Installing it
+
+Bulletproof can be installed as an app, with an icon and a window of its own. Installed or not, it opens without a connection after the first visit.
+
+- **Chrome and Edge on a computer:** the install button in the address bar, or "Install as an app…" in Bulletproof's menu. The app shares its outline with the browser that it was installed from.
+- **Chrome on Android:** "Install as an app…" in Bulletproof's menu, or "Add to home screen" in Chrome's. It shares its outline with Chrome.
+- **Safari on iPhone and iPad:** Share → Add to Home Screen. **Safari on a Mac:** File → Add to Dock. There the app has storage of its own and starts empty. Bring your outline over with Google Drive or a backup.
+
+A service worker keeps the files of the app in the browser, each under the hash of its content. When the app opens, it first asks for the newest version, for up to 3 seconds. All files of a version are fetched and checked before any is used, so versions are never mixed. Requests to Google do not go through it.
 
 ## Mirrors
 
