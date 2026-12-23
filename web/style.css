@@ -136,3 +136,98 @@ dialog dd { margin: 0; text-align: right; }
 }
 @media (hover: hover) and (max-width: 640px) { #page { padding-left: 42px; } }
 @media print { #bar, #notices, #add, .fold, .dots, #touchbar { display: none !important; } }
+
+/* Time tracking */
+#clock { display: flex; align-items: center; gap: 5px; height: 32px; padding: 0 8px; border-radius: 7px; color: var(--soft); font-variant-numeric: tabular-nums; }
+#clock:hover, #clock[aria-expanded=true] { background: var(--wash); color: var(--ink); }
+#clock.on { color: var(--accent); font-weight: 600; }
+#pane { position: fixed; z-index: 2; top: 48px; right: 0; bottom: 0; width: 340px; overflow-y: auto; padding: 4px 18px 40px;
+  background: var(--paper); border-left: 1px solid var(--line); font-size: 14px; line-height: 21px; }
+#pane section { padding: 14px 0; border-bottom: 1px solid var(--line); }
+#pane section:last-child { border-bottom: 0; }
+#pane h2 { margin: 0; font-size: 14px; font-weight: 650; }
+#pane .line { display: flex; align-items: center; gap: 8px; }
+#pane .line > .name, #pane .line > h2 { flex: 1; min-width: 0; }
+#pane .line > .name { font-weight: 600; }
+#pane .dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); }
+#pane .elapsed, #pane .big, #pane .share, #pane dd, .task { font-variant-numeric: tabular-nums; }
+#pane .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#pane .buttons button { padding: 5px 12px; border-radius: 7px; background: var(--wash); }
+#pane .buttons button:hover { background: var(--line); }
+#pane .buttons .main { background: var(--accent); color: var(--paper); font-weight: 600; }
+#pane .buttons .main:hover { background: var(--accent); filter: brightness(1.12); }
+#pane .buttons .small { padding: 5px 10px; }
+#pane button:disabled { opacity: .45; cursor: default; }
+#pane .buttons .sure, #pane .link.sure { background: #b3372b; color: #fff; }
+#pane .link { color: var(--accent); text-align: left; border-radius: 4px; }
+#pane .link:hover { text-decoration: underline; }
+#pane .link.sure { padding: 0 6px; }
+#pane .hint { margin: 8px 0 0; color: var(--soft); }
+#pane input.title { width: 100%; padding: 2px 6px; margin-left: -7px; border: 1px solid transparent; border-radius: 6px; background: none; font-weight: 600; }
+#pane input.title:hover { border-color: var(--line); }
+#pane input.title:focus { border-color: var(--accent); outline: 0; }
+#pane .clocks { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 8px; }
+#pane .label { color: var(--soft); font-size: 12.5px; }
+#pane .big { font-size: 32px; line-height: 38px; font-weight: 650; white-space: nowrap; color: hsl(var(--hue, 0) 80% 32%); }
+#pane .taskname { margin-top: 6px; color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#pane .gauge { position: relative; height: 5px; margin: 10px 0 24px; border-radius: 3px;
+  background: linear-gradient(to right, hsl(135 65% 45%), hsl(125 65% 45%) 40%, hsl(58 80% 48%) 66.7%, hsl(0 75% 52%)); }
+#pane .gauge i { position: absolute; top: -4px; width: 4px; height: 13px; margin-left: -2px; border-radius: 2px; background: var(--ink); box-shadow: 0 0 0 1.5px var(--paper); }
+#pane .gauge span { position: absolute; top: 7px; color: var(--soft); font-size: 11.5px; line-height: 16px; }
+#pane .gauge span:first-of-type { left: 66.7%; transform: translateX(-50%); }
+#pane .gauge span:first-of-type::before { content: ""; position: absolute; left: 50%; top: -9px; width: 1px; height: 9px; background: var(--ink); }
+#pane .gauge span:last-of-type { right: 0; }
+#pane .estimate { margin: 12px 0 0; color: var(--soft); }
+#pane .estimate b { color: hsl(var(--hue) 80% 32%); }
+#pane .options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 8px; color: var(--soft); }
+#pane .options label { display: flex; align-items: center; gap: 5px; }
+#pane .options input[type=number] { width: 58px; }
+#pane input[type=number], #pane select { padding: 2px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+#pane input[type=checkbox] { accent-color: var(--accent); }
+#pane .share { display: grid; grid-template-columns: 1fr auto; gap: 1px 12px; margin-top: 9px; }
+#pane .share .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden; }
+#pane .share .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+#pane .total { font-weight: 650; border-top: 1px solid var(--line); padding-top: 7px; }
+#pane summary { font-weight: 650; cursor: pointer; }
+#pane .card { padding: 10px 0 4px; }
+#pane .card + .card { border-top: 1px solid var(--line); }
+#pane dl { display: grid; grid-template-columns: 1fr auto; gap: 0 16px; margin: 2px 0 4px; }
+#pane dt { color: var(--soft); }
+#pane dd { margin: 0; text-align: right; }
+#pane .places { color: var(--soft); }
+
+body.timed #page { padding-left: 62px; }
+.pin { position: absolute; top: 2px; left: -58px; width: 20px; height: var(--lh); font-size: 11px; color: var(--soft); opacity: 0; border-radius: 4px; }
+.row:hover .pin, .pin:focus-visible { opacity: 1; }
+.pin:hover { background: var(--wash); color: var(--ink); }
+.row[data-active] .pin { opacity: 1; color: hsl(var(--hue) 80% 34%); }
+.row[data-active] { background: color-mix(in srgb, hsl(var(--hue) 80% 45%) 13%, transparent); }
+.row[data-step] .text { font-size: 14px; color: var(--soft); }
+.row.done[data-step] .text { color: var(--faint); }
+.task { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: var(--lh); padding: 0 6px 0 10px; font-size: 13px; line-height: 20px; color: var(--soft); white-space: nowrap; }
+.task .chip:not(:empty) { max-width: 170px; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; border-radius: 10px; background: var(--wash); font-size: 12px; }
+.task .guess { color: var(--faint); }
+.task .time { color: hsl(var(--hue) 80% 32%); font-weight: 600; }
+.row.done .task { opacity: .55; }
+.task .single { width: 20px; opacity: 0; }
+.row:hover .single, .single:focus-visible { opacity: 1; }
+@media (prefers-color-scheme: dark) {
+  #pane .big, #pane .estimate b, .task .time, .row[data-active] .pin { color: hsl(var(--hue, 0) 75% 58%); }
+}
+@media (min-width: 901px) {
+  body.withpane #page { margin-right: max(340px, calc((100vw - 780px) / 2)); }
+}
+@media (max-width: 900px) {
+  #pane { position: static; width: auto; border-left: 0; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+}
+@media (hover: none) and (pointer: coarse) {
+  .pin, .task .single { opacity: .5; }
+  .pin { left: -26px; width: 26px; top: 5px; }
+  body.timed #page { padding-left: 28px; }
+  .row.parent .task { padding-right: 30px; }
+}
+@media (max-width: 640px) {
+  .task { gap: 5px; padding-left: 6px; }
+  .task .chip:not(:empty) { max-width: 72px; }
+}
+@media print { #pane, #clock, .pin, .single { display: none !important; } }

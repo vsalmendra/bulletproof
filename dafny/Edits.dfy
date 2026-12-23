@@ -97,10 +97,10 @@ module Edits {
   function Duplicate(d: Doc, b: nat, e: nat): (r: Doc)
     requires Valid(d) && Block(d.items, b, e)
     ensures Valid(r)
-    ensures r.items == Insert(d.items, e, Renumber(d.items[b..e], d.next))
+    ensures r.items == Insert(d.items, e, Renumber(Copies(d.items[b..e]), d.next))
   {
     BlockLoose(d.items, b, e);
-    AddRows(d, e, d.items[b..e])
+    AddRows(d, e, Copies(d.items[b..e]))
   }
 
   // ----- Moving -----

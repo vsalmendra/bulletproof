@@ -6,6 +6,7 @@ import { command as cmd } from './core.js'
 const OUTLINE = 'bulletproof.outline'
 const VIEW = 'bulletproof.view'
 const BACKUP = 'bulletproof.backup'
+const TIMER = 'bulletproof.timer'
 const DAMAGED = 'bulletproof.damaged'
 const DAY = 86400000
 
@@ -71,6 +72,7 @@ export const store = {
         }
         if (first) navigator.storage?.persist?.()
       }
+      this.saveClock(current)
       localStorage.setItem(VIEW, JSON.stringify({ zoom: core.zoomIndex(current), hideDone: core.view(current).hideDone }))
       dirty = false
       if (failed) { failed = false; this.onFail(false) }
@@ -80,6 +82,14 @@ export const store = {
       this.onFail(true)
     }
   },
+
+  /** Where the clock is. It is saved often, so that closing the page loses no time. */
+  saveClock(state) {
+    if (!this.owner) return
+    try { localStorage.setItem(TIMER, JSON.stringify(core.clockOf(state))) } catch { /* reported for the outline */ }
+  },
+  clock() { const c = readJson(TIMER); return { last: c.last ?? 0, pending: c.pending ?? 0 } },
+  owner: false, // whether this tab is the one that counts time
 
   saveBackup() { try { localStorage.setItem(BACKUP, JSON.stringify(this.backup)) } catch { /* the outline matters more */ } },
   backedUp() {
@@ -102,9 +112,10 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) store
 addEventListener('storage', e => {
   if (e.key === BACKUP) Object.assign(store.backup, readJson(BACKUP))
   if (e.key !== OUTLINE || e.newValue === null || e.newValue === written) return
-  if (dirty && current && core.save(current) !== written) return
-  const r = core.readBackup(e.newValue)
-  if (!r.items) return
+  if (dirty && current && core.save(current) !== written) return store.flush()
+  let state = null
+  try { state = core.load(e.newValue) } catch (error) { console.error(error) }
+  if (!state) return
   written = e.newValue
-  store.onOther(r.items)
+  store.onOther(state)
 })

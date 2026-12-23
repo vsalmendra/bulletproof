@@ -4,22 +4,9 @@
 import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
+import { makePane } from './pane.js'
+import { $, el, svg } from './dom.js'
 
-const $ = id => document.getElementById(id)
-const el = (tag, props = {}, ...kids) => {
-  const e = Object.assign(document.createElement(tag), props)
-  e.append(...kids)
-  return e
-}
-const svg = d => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-  s.setAttribute('viewBox', '0 0 20 20')
-  s.setAttribute('aria-hidden', 'true')
-  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path')
-  p.setAttribute('d', d)
-  s.append(p)
-  return s
-}
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const outline = $('outline')
 const titleBox = $('title')
@@ -33,11 +20,13 @@ const rows = new Map() // item id -> row element
 /** Runs a command, then draws the result and places the cursor. */
 function run(c, { focus = true, zoomed = false } = {}) {
   const before = core.zoomOf(state)
+  // Another tab counts the time, so this one must not count it again.
+  if (!store.owner) state = core.restart(state, Date.now())
   state = core.step(state, c)
   const after = core.zoomOf(state)
   if (after !== before && !zoomed) history.pushState({ zoom: after }, '')
   draw()
-  if (after !== before) scrollTo(0, 0)
+  if (after !== before) { scrollTo(0, 0); pane.arrived() }
   if (focus) placeCursor()
   store.changed(state)
 }
@@ -127,11 +116,11 @@ function draw() {
       row.style.setProperty('--level', x.level)
       row.setAttribute('aria-level', x.level + 1)
     }
-    const fold = row.children[1]
+    const fold = row.querySelector('.fold')
     fold.hidden = !x.parent
     fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
     fold.setAttribute('aria-expanded', !x.collapsed)
-    const body = row.lastChild
+    const body = row.querySelector('.body')
     paint(body.firstChild, x.text)
     drawNote(row, body, x, v.cursor)
     if (row !== at) outline.insertBefore(row, at)
@@ -141,6 +130,7 @@ function draw() {
   while (at) { const next = at.nextSibling; at.remove(); at = next }
   for (const id of rows.keys()) if (!keep.has(id)) rows.delete(id)
   growNotes(touched)
+  pane.draw()
 
   // The zoomed item is the heading of the page.
   titleBox.hidden = !v.title
@@ -162,7 +152,7 @@ function draw() {
   }
   if (v.title) crumbs.push(el('span', { className: 'sep', textContent: '›' }))
   $('crumbs').replaceChildren(...crumbs)
-  document.title = v.title ? `${fromDafny(v.title.text) || 'Untitled'} – Bulletproof` : 'Bulletproof'
+  pane.title(v.title ? `${fromDafny(v.title.text) || 'Untitled'} – Bulletproof` : 'Bulletproof')
 
   if (document.activeElement !== $('search') && $('search').value !== v.query) $('search').value = v.query
   $('completed').textContent = v.hideDone ? 'Show done' : 'Hide done'
@@ -298,8 +288,9 @@ function typed(box) {
   if (x && old) { old.text = x.text; old.note = x.note }
   if (x && box.matches('.text')) {
     if (!composing) paint(box, x.text)
-    if (box.parentNode === titleBox) document.title = `${fromDafny(x.text) || 'Untitled'} – Bulletproof`
+    if (box.parentNode === titleBox) pane.title(`${fromDafny(x.text) || 'Untitled'} – Bulletproof`)
   } else growNotes([box.parentNode])
+  pane.later()
   store.changed(state)
 }
 
@@ -337,7 +328,7 @@ const actions = {
   delete: onRun(cmd.delete),
   duplicate: onRun(cmd.duplicate),
   toggleDone: onRun(cmd.toggleDone),
-  undo() { lastTyped = 0; run(cmd.undo()) },
+  undo() { lastTyped = 0; if (cutClip) { pastedClip = cutClip; cutClip = null } run(cmd.undo()) },
   redo() { lastTyped = 0; run(cmd.redo()) },
   note() {
     const p = pageCursor()
@@ -411,6 +402,7 @@ document.addEventListener('keydown', e => {
   const altish = mac ? mod && !alt : alt && !mod
 
   // Anywhere.
+  if (e.target.closest?.('#pane input')) return
   if (mod && !alt && !other) {
     if (code === 'KeyZ') return done(shift ? actions.redo : actions.undo)
     if (code === 'KeyY' && !shift) return done(actions.redo)
@@ -421,13 +413,17 @@ document.addEventListener('keydown', e => {
   }
   if (altish && !shift && code === 'Comma') return done(actions.zoomOut)
   if (e.target === $('search')) return searchKey(e)
-  if (e.target.closest?.('button, a, select')) return
+  if (e.target.closest?.('button, a, select, summary')) return
 
   const range = shown.cursor && 'anchor' in shown.cursor && document.activeElement === outline
   const p = pageCursor()
   if (key === 'Escape') {
     if (range) return done(() => run(cmd.setCursor({ id: shown.cursor.head, field: 'text', pos: 1e9 })))
     return done(actions.search)
+  }
+  if (!p && !mod && !alt && !e.target.closest?.('input, textarea')) {
+    if (code === 'Space' && !shift && pane.space()) return e.preventDefault()
+    if (code === 'KeyI' && !shift && pane.interrupt()) return e.preventDefault()
   }
   if (!p && !range) return
   if (mod && !other && !alt) {
@@ -486,30 +482,36 @@ document.addEventListener('keydown', e => {
 // ----- Clipboard -----
 
 const OWN = 'application/x-bulletproof'
+// Items that were cut keep their recorded time when they are pasted, but only
+// once, so that no time is counted twice.
+let cutClip = null
+let pastedClip = null
 
 function copyOut(e, cut) {
-  if (e.target === $('search') || $('dialog').open) return
+  if (e.target.closest?.('#search, #pane') || $('dialog').open) return
   const p = pageCursor()
   if (p ? p.a !== p.b : !(shown.cursor && 'anchor' in shown.cursor)) return // text is selected
   const t = p ? [p.id, p.id] : target()
-  const clip = core.copy(state, ...t)
+  const clip = core.copy(state, ...t, cut)
   if (!clip) return
   e.preventDefault()
   e.clipboardData.setData('text/plain', clip.plain)
   e.clipboardData.setData('text/html', clip.html)
   e.clipboardData.setData(OWN, clip.own)
-  if (cut) actions.delete()
+  if (cut) { actions.delete(); cutClip = clip.own }
 }
 document.addEventListener('copy', e => copyOut(e, false))
 document.addEventListener('cut', e => copyOut(e, true))
 
 document.addEventListener('paste', e => {
-  if (e.target.closest?.('#search, .note, dialog, select')) return
+  if (e.target.closest?.('#search, #pane, .note, dialog, select')) return
   const data = e.clipboardData
   const parts = [data.getData(OWN), data.getData('text/html'), data.getData('text/plain')]
   if (!parts.some(Boolean)) return
   e.preventDefault()
   lastTyped = 0
+  if (parts[0] && parts[0] === pastedClip) parts[0] = core.asCopy(parts[0])
+  if (parts[0] && parts[0] === cutClip) { pastedClip = cutClip; cutClip = null }
   try {
     const p = pageCursor()
     if (p) return run(cmd.paste(p.id, p.from, p.pos, ...parts))
@@ -624,6 +626,7 @@ document.addEventListener('click', e => {
     const tag = e.target.closest('.text .tag')
     if (tag) { $('search').value = tag.textContent; return search() }
   }
+  if (pane.clicked(e.target)) return
   const act = e.target.closest('#touchbar button')
   if (act) actions[act.dataset.do]()
 })
@@ -707,6 +710,10 @@ function rowMenu(id, anchor) {
     { label: x.note.length ? 'Edit note' : 'Add note', keys: keys('Shift+Enter', '⇧↩'), act: () => run(cmd.setCursor({ id, field: 'note', pos: 1e9 })) },
     { label: 'Zoom in', keys: keys('Alt+.', '⌘.'), act: () => zoom(id) },
     '-',
+    ...(core.isTimed(state, id) || !shown.timed
+      ? [{ label: core.isTimed(state, id) ? 'Stop using as timed tasks' : 'Use as timed tasks', act: () => { const on = !core.isTimed(state, id); run(core.timing.toggleTimed(id)); if (on) zoom(id) } }] : []),
+    ...(shown.timed ? [{ label: 'Single task or steps', act: () => run(core.timing.toggleSingle(id)) }] : []),
+    '-',
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
     { label: 'Duplicate', keys: keys('Alt+Shift+D', '⌘⇧D'), act: () => run(cmd.duplicate(...t)) },
@@ -749,6 +756,7 @@ function showHelp() {
     ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
     ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
     ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'],
+    ['Track time, or pause', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]
   ask('Keyboard shortcuts', el('dl', {}, ...list.flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })])), [['Close', null, true]])
@@ -808,13 +816,105 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) offe
 store.onFail = failed => failed
   ? notice('storage', 'Your changes are not being saved, because the browser storage is full or blocked. Download a backup now.', [['Download backup', download]])
   : clearNotice('storage')
-store.onOther = items => {
-  run(cmd.replace(items), { focus: false })
+// Another tab changed the outline. Items are numbered by position after they
+// are loaded, which is how the page and the cursor find their place again.
+store.onOther = other => {
+  const place = id => { const i = core.indexOf(state, id); return i < 0 ? null : i }
+  const zoomed = core.zoomIndex(state), c = core.getCursor(state)
+  let next = shown.hideDone ? core.step(other, cmd.toggleHideDone()) : other
+  if (zoomed !== null) next = core.step(next, cmd.zoomTo(zoomed))
+  if (shown.query) next = core.step(next, cmd.search(shown.query))
+  if (c && 'id' in c && place(c.id) !== null) next = core.step(next, cmd.setCursor({ ...c, id: place(c.id) }))
+  state = store.owner ? core.carry(state, next, Date.now()) : core.restart(next, Date.now())
+  for (const row of rows.values()) row.remove()
+  rows.clear()
+  const focused = document.activeElement?.closest('#outline, #title')
+  history.replaceState({ zoom: core.zoomOf(state) }, '')
+  draw()
+  if (focused) placeCursor()
 }
+
+// ----- Time tracking -----
+
+const wall = (t = Date.now()) => Math.floor(t / 1000) - new Date(t).getTimezoneOffset() * 60
+
+const pane = makePane({
+  get state() { return state },
+  get rows() { return rows },
+  get shown() { return shown },
+  get owner() { return store.owner },
+  wall,
+  run(c, options) { run(c, { focus: false, ...options }) },
+  zoom,
+})
+
+/** Shows the time every second, and saves it now and then. */
+let beats = 0
+function beat() {
+  const { tracking, session } = pane.now()
+  if (!store.owner || !(tracking || session)) return pane.tick()
+  const { last: before, pending } = core.clockOf(state), now = Date.now()
+  if (now - before > AWAY && session) {
+    // The computer slept. That is the same as closing the page.
+    state = core.resume(state, before, pending, now, wall(now))
+    store.changed(state)
+    pane.draw()
+  } else state = core.step(state, core.timing.tock(now))
+  if (++beats % 30 === 0 && core.clockOf(state).pending) {
+    state = core.step(state, core.timing.write())
+    store.changed(state)
+  } else if (beats % 5 === 0) store.saveClock(state)
+  if (now - before > AWAY && tracking) wasAway(before)
+  pane.tick()
+}
+
+// Tracking goes on while the page is closed or the computer sleeps. After a
+// long time the person can choose to leave that time out.
+const AWAY = 5 * 60000
+function wasAway(since) {
+  const at = wall(since)
+  const day = core.dayText(at) === core.dayText(wall()) ? '' : core.dayText(at) + ' '
+  notice('away', `Tracking went on while you were away since ${day}${core.clockText(at)}.`, [
+    [`Stop at ${core.clockText(at)}`, () => run(core.timing.pause(at, core.clockOf(state).last), { focus: false })],
+    ['Keep the time', () => {}],
+  ])
+}
+
+/** Takes over the clock. Only one tab counts, so that no time counts twice. */
+function own(first) {
+  store.owner = true
+  const now = Date.now()
+  const c = store.clock()
+  if (first) {
+    const open = !!core.panel(state, wall(now)).session
+    state = core.resume(state, c.last, c.pending, now, wall(now))
+    if (c.last && now - c.last > AWAY && core.panel(state, wall(now)).tracking) wasAway(c.last)
+    if (open) store.changed(state)
+  } else state = core.restart(state, now)
+}
+
+if (navigator.locks) {
+  let first = true
+  await new Promise(resolve => {
+    navigator.locks.request('bulletproof.clock', { ifAvailable: true }, lock => {
+      if (lock) own(true)
+      else first = false
+      resolve()
+      return lock ? new Promise(() => {}) : undefined
+    })
+  })
+  if (!first) navigator.locks.request('bulletproof.clock', () => { own(false); return new Promise(() => {}) })
+} else own(true)
+
+addEventListener('pagehide', () => {
+  store.flush()
+  store.saveClock(state)
+})
 
 // ----- Start -----
 
 draw()
+setInterval(beat, 1000)
 history.replaceState({ zoom: core.zoomOf(state) }, '')
 if (store.damaged !== null) {
   notice('damaged', 'The saved outline could not be read, so this is an empty one. The damaged data has been kept.',

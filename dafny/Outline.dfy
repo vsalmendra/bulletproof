@@ -53,6 +53,15 @@ module Outline {
     r
   }
 
+  // What a copy of an item takes over. Keys that start with "own-" describe
+  // one item only, such as the time spent on it.
+  function Copied(m: Meta): (r: Meta)
+    ensures CleanMeta(m) ==> CleanMeta(r)
+  {
+    if |m| == 0 then []
+    else (if StartsAt(m[0].key, 0, "own-") then [] else [m[0]]) + Copied(m[1..])
+  }
+
   // Everything in a, and what b has under other keys.
   function JoinMeta(a: Meta, b: Meta): (r: Meta)
     ensures CleanMeta(a) && CleanMeta(b) ==> CleanMeta(r)
@@ -224,6 +233,17 @@ module Outline {
     ensures forall k :: 0 <= k < |blk| ==> r[k] == blk[k].(depth := blk[k].depth - blk[0].depth + d)
   {
     seq(|blk|, k requires 0 <= k < |blk| => blk[k].(depth := blk[k].depth - blk[0].depth + d))
+  }
+
+  // Copies of rows.
+  function Copies(blk: seq<Item>): (r: seq<Item>)
+    ensures |r| == |blk|
+    ensures forall k :: 0 <= k < |blk| ==> r[k] == blk[k].(meta := Copied(blk[k].meta))
+    ensures Clean(blk) ==> Clean(r)
+  {
+    var r := seq(|blk|, k requires 0 <= k < |blk| => blk[k].(meta := Copied(blk[k].meta)));
+    assert Clean(blk) ==> forall k :: 0 <= k < |r| ==> CleanItem(blk[k]);
+    r
   }
 
   lemma ShiftLoose(blk: seq<Item>, d: nat)

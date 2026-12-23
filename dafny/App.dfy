@@ -251,7 +251,7 @@ module App {
     else a.(doc := doc, cursor := cursor, group := group, future := [], past := Remember(a.past, Now(a)))
   }
 
-  function Undo(a: State): (r: State)
+  function UndoLast(a: State): (r: State)
     requires Good(a)
     ensures Good(r)
   {
@@ -262,7 +262,7 @@ module App {
                 past := a.past[..|a.past| - 1], future := a.future + [Now(a)]))
   }
 
-  function Redo(a: State): (r: State)
+  function RedoLast(a: State): (r: State)
     requires Good(a)
     ensures Good(r)
   {
@@ -276,7 +276,7 @@ module App {
   // Redo puts back exactly what undo took away.
   lemma RedoUndo(a: State)
     requires Good(a) && |a.past| > 0
-    ensures Redo(Undo(a)).doc == a.doc
+    ensures RedoLast(UndoLast(a)).doc == a.doc
   {}
 
   // ----- Commands -----
@@ -594,8 +594,8 @@ module App {
     case ToggleHideDone => a.(hideDone := !a.hideDone)
     case SetCursor(k) => a.(cursor := k)
     case Extend(down) => OnExtend(a, down)
-    case Undo => Undo(a)
-    case Redo => Redo(a)
+    case Undo => UndoLast(a)
+    case Redo => RedoLast(a)
   }
 
   // Runs one command. Whatever the command, the outline stays valid.
@@ -702,7 +702,9 @@ module App {
 
   datatype Clip = Clip(own: string, html: string, plain: string)
 
-  function Copy(a: State, x: nat, y: nat): Option<Clip>
+  // Items that are cut keep everything, because they will be the same items
+  // when they are pasted.
+  function Copy(a: State, x: nat, y: nat, cut: bool): Option<Clip>
     requires Good(a)
   {
     match RunOf(a, x, y)
@@ -710,8 +712,9 @@ module App {
     case Some((b, e)) =>
       var blk := a.doc.items[b..e];
       BlockLoose(a.doc.items, b, e);
-      ShiftLoose(blk, 0);
-      var top := Shift(blk, 0);
+      var kept := if cut then blk else Copies(blk);
+      ShiftLoose(kept, 0);
+      var top := Shift(kept, 0);
       Some(Clip(Opml.Write(top), Paste.ToHtml(top), Paste.ToPlain(top)))
   }
 
