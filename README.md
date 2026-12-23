@@ -15,6 +15,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Mirrors: the same item in several places. See below.
 - Search that ignores case, in Latin, Greek and Cyrillic.
+- When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. It waits while a session is running. The undo history starts anew.
 - Undo and redo for everything, including a restore.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.

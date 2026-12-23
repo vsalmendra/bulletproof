@@ -83,6 +83,9 @@ export const store = {
     }
   },
 
+  /** Whether everything is in the browser's storage. */
+  get safe() { return !dirty && !failed && this.damaged === null },
+
   /** Where the clock is. It is saved often, so that closing the page loses no time. */
   saveClock(state) {
     if (!this.owner) return

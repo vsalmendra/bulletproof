@@ -8,6 +8,7 @@ import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
+import { watchForUpdates, placeBefore } from './update.js'
 import { $, el, svg } from './dom.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
@@ -1129,9 +1130,45 @@ addEventListener('pagehide', () => {
   store.saveClock(state)
 })
 
+// ----- New versions of the page -----
+
+// Items are numbered by position after they are loaded.
+const inOrder = key => key === null ? null : String(key).split('.').map(id => core.indexOf(state, id)).join('.')
+const asKey = s => s === null ? null : s.includes('.') ? s : Number(s)
+
+watchForUpdates({
+  // A session can beep only after a click on the page, so it is not interrupted.
+  ready: () => !$('dialog').open && $('menu').hidden && !suggest.open && !composing && !press && !pane.now().session
+    && !notices.has('away') && document.activeElement !== $('search') && !document.activeElement?.closest?.('.pane'),
+  place() {
+    syncCursor()
+    store.flush()
+    if (!store.safe) return null
+    store.saveClock(state)
+    const c = shown.cursor
+    return {
+      zoom: core.zoomIndex(state), hideDone: shown.hideDone, query: shown.query, scroll: scrollY, calendar: calendar.open,
+      cursor: c && { id: inOrder(c.id ?? c.head), field: c.field ?? 'text', pos: c.pos ?? 0 }, focus: !!document.activeElement?.closest('#outline, #title'),
+    }
+  },
+})
+
+function goBack(place) {
+  if (place.hideDone !== shown.hideDone) state = core.step(state, cmd.toggleHideDone())
+  state = core.step(state, cmd.zoomTo(place.zoom))
+  if (place.query) state = core.step(state, cmd.search(place.query))
+  if (place.cursor) state = core.step(state, cmd.setCursor({ ...place.cursor, id: asKey(place.cursor.id) }))
+  draw()
+  if (place.calendar) $('days').click()
+  if (place.focus) placeCursor()
+  scrollTo(0, place.scroll)
+}
+
 // ----- Start -----
 
 draw()
+const before = placeBefore()
+if (before) goBack(before)
 setInterval(beat, 1000)
 history.replaceState({ zoom: core.zoomOf(state) }, '')
 if (store.damaged !== null) {
@@ -1139,7 +1176,7 @@ if (store.damaged !== null) {
     [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])
 }
 offerBackup()
-if (!matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
+if (!before && !matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
   run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
 }
 
