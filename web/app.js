@@ -116,6 +116,14 @@ function makeRow(id) {
   return row
 }
 
+// The items that the app itself adds: what they are for, and their icons.
+const systemItems = {
+  calendar: ['The pages of your days', 'M3.5 5h13v11.5h-13zM3.5 8.5h13M7 3v3M13 3v3'],
+  tracking: ['Your tracked time', 'M10 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M10 7.5V11l2.3 1.6M8 2.5h4'],
+  entries: ['One item for each tracked interval', 'M7.5 5h9M7.5 10h9M7.5 15h9M3.5 5h.01M3.5 10h.01M3.5 15h.01'],
+  sessions: ['One item for each session', 'M5 3h10M5 17h10M6 3c0 4 3 5 4 7-1 2-4 3-4 7M14 3c0 4-3 5-4 7 1 2 4 3 4 7'],
+}
+
 function draw() {
   const v = core.view(state)
   shown = v
@@ -128,14 +136,20 @@ function draw() {
     keep.add(x.id)
     let row = rows.get(x.id)
     if (!row) { row = makeRow(x.id); rows.set(x.id, row) }
-    const look = `row${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}`
+    const own = systemItems[x.system]
+    const look = `row${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}${own ? ' system' : ''}`
     if (row.className !== look) row.className = look
     if (row.level !== x.level) {
       row.level = x.level
       row.style.setProperty('--level', x.level)
       row.setAttribute('aria-level', x.level + 1)
     }
-    row.querySelector('.handle').title = x.mirror ? 'A mirror. Click to open the original, drag to move' : 'Click to zoom in, drag to move'
+    const handle = row.querySelector('.handle')
+    if (row.system !== x.system) {
+      row.system = x.system
+      handle.replaceChildren(...own ? [svg(own[1])] : [])
+    }
+    handle.title = own ? `${own[0]}. Click to zoom in, drag to move` : x.mirror ? 'A mirror. Click to open the original, drag to move' : 'Click to zoom in, drag to move'
     const fold = row.querySelector('.fold')
     fold.hidden = !x.parent
     fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
@@ -156,11 +170,12 @@ function draw() {
   // The zoomed item is the heading of the page.
   titleBox.hidden = !v.title
   if (v.title) {
+    const own = systemItems[v.title.system]
     if (titleBox.dataset.id !== String(v.title.id)) {
-      titleBox.replaceChildren(textBox('Title'))
+      titleBox.replaceChildren(textBox('Title'), ...own ? [svg(own[1])] : [])
       titleBox.dataset.id = v.title.id
     }
-    titleBox.className = v.title.done ? 'done' : ''
+    titleBox.className = `${v.title.done ? 'done' : ''}${own ? ' system' : ''}`
     paint(titleBox.firstChild, v.title)
     drawNote(titleBox, titleBox, v.title, v.cursor)
     growNotes([titleBox])
@@ -1144,6 +1159,7 @@ const around = {
   run(c, options) { run(c, { focus: false, ...options }) },
   zoom,
   editTime,
+  editStart,
   today: () => Math.floor(wall() / 86400),
   // One pane is open at a time.
   opened() { calendar.set(false) },
@@ -1184,6 +1200,50 @@ function editTime(id) {
   const first = task.leaf ? allotted : spent[1]
   first.focus()
   first.select()
+}
+
+/** Lets the person correct when the tracking that is going on began. */
+function editStart() {
+  const t = pane.now().tracking
+  if (!t) return
+  const day = el('input', { type: 'date', value: core.dayText(t.start), max: core.dayText(wall()), ariaLabel: 'Day' })
+  const time = el('input', { type: 'time', value: core.clockText(t.start), ariaLabel: 'Time' })
+  const hint = el('p', { className: 'hint', role: 'status' })
+  const same = Math.floor(t.start / 60) * 60
+  const chosen = () => { const n = Date.parse(`${day.value}T${time.value}:00Z`) / 1000; return n >= 0 ? n : null }
+  const when = at => `${core.dayText(at) === core.dayText(wall()) ? '' : `${core.dayText(at)} `}${core.clockText(at)}`
+  /** Says what the chosen time means, and whether it is possible. */
+  const check = () => {
+    const from = chosen(), p = from === null ? null : core.planStart(state, from, wall())
+    const bad = !p ? 'Choose a day and a time.' : p.future ? 'That is in the future.'
+      : p.session !== null ? `A session is open since ${when(p.session)}, so tracking cannot begin after it.` : ''
+    $('dialog').querySelector('.main').disabled = !!bad
+    if (bad) hint.replaceChildren(bad)
+    else if (p.clash) {
+      const { name, start, end } = p.clash
+      hint.replaceChildren(`${name || 'Another entry'} was tracked from ${when(start)} to ${when(end)}. The time in both counts twice in the report. `)
+      if (end <= wall() && core.planStart(state, Math.floor(end / 60) * 60, wall()).session === null) {
+        hint.append(el('button', { type: 'button', className: 'link', textContent: `Begin at ${when(end)}`, onclick: () => {
+          day.value = core.dayText(end)
+          time.value = core.clockText(end)
+          check()
+        } }))
+      }
+    } else hint.replaceChildren(`${core.units(Math.max(0, wall() - (from === same ? t.start : p.start)) * 1000)} until now.`)
+    return !bad
+  }
+  const save = () => { if (check() && chosen() !== same) run(core.timing.startAt(chosen(), wall()), { focus: false }) }
+  const body = el('div', { className: 'times' }, el('div', {}, 'Began', el('span', {}, day, ' ', time)), hint)
+  body.oninput = check
+  body.onkeydown = e => {
+    if (e.key !== 'Enter' || e.target.tagName !== 'INPUT') return
+    e.preventDefault()
+    e.stopPropagation()
+    if (check()) { $('dialog').close(); save() }
+  }
+  ask(`Tracking ${t.name || 'Untitled'}`, body, [['Cancel'], ['Save', save, true]])
+  check()
+  time.focus()
 }
 
 // What is being timed is in the outline, with the moments when it began and

@@ -78,6 +78,7 @@ export function makePane(page) {
       live.trackTime = el('strong', { className: 'elapsed' })
       track_.append(
         el('div', { className: 'line' }, el('span', { className: 'dot' }), el('span', { className: 'name', textContent: t.name }), live.trackTime),
+        live.since = el('button', { type: 'button', className: 'link since', title: 'Change when it began', onclick: () => page.editStart() }),
         el('div', { className: 'buttons' }, button(p.session ? 'Pause and end session' : 'Pause', pause, 'main'),
           p.project && !p.here && button(`Switch to ${name(p.project)}`, () => track(p.project.id))))
     } else if (p.project) {
@@ -201,6 +202,10 @@ export function makePane(page) {
   function tick() {
     p = core.panel(page.state, page.wall())
     put(live.trackTime, core.face(p.tracking?.seconds * 1000 || 0))
+    if (p.tracking) {
+      const { start } = p.tracking, day = core.dayText(start)
+      put(live.since, `Since ${day === core.dayText(page.wall()) ? '' : `${day} `}${core.clockText(start)}`)
+    }
     put($('clocktime'), p.session ? core.face(p.session.planned - p.session.spent, prefs.minutes) : p.tracking ? core.face(p.tracking.seconds * 1000) : '')
     if (p.session && live.left) {
       const left = p.session.planned - p.session.spent

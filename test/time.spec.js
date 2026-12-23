@@ -241,6 +241,8 @@ test('nothing is saved while time just passes, and other tabs keep their undo hi
 test('a session from an older version goes on after the update', async ({ page }) => {
   await session(page)
   await page.clock.runFor(1000)
+  // The page is closed when the start of the session is stored, which takes a moment.
+  await expect.poll(async () => JSON.stringify(await stored(page))).toContain('own-since')
   // Older versions kept the last 20 seconds outside of the outline.
   await makeOlder(page)
   await page.evaluate(() => {
@@ -253,4 +255,42 @@ test('a session from an older version goes on after the update', async ({ page }
   await expect(button(page, 'End session')).toBeVisible()
   await expect(row(page, 'Dig the beds').locator('.time')).toHaveText(/^0:2\d$/)
   await expect.poll(() => page.evaluate(() => localStorage.getItem('bulletproof.timer'))).toBe(null)
+})
+
+test('changing when tracking began', async ({ page }) => {
+  await row(page, 'Garden').locator('.handle').click()
+  await page.locator('#clock').click()
+  await button(page, 'Track time').click()
+  await page.clock.runFor(10 * 60000)
+  await button(page, 'Pause').click()
+  await page.clock.runFor(10 * 60000)
+  await button(page, 'Track time').click()
+  const save = page.getByRole('button', { name: 'Save' }), hint = page.locator('dialog .hint')
+  await button(page, 'Since 12:20').click()
+  await expect(page.getByLabel('Time', { exact: true })).toBeFocused()
+  await page.getByLabel('Time', { exact: true }).fill('13:00')
+  await expect(hint).toHaveText('That is in the future.')
+  await expect(save).toBeDisabled()
+  await page.getByLabel('Time', { exact: true }).fill('12:05')
+  await expect(hint).toContainText('Garden was tracked from 12:00 to 12:10. The time in both counts twice')
+  await page.getByRole('button', { name: 'Begin at 12:10' }).click()
+  await expect(hint).toHaveText(/^10min(\d+s)? until now\.$/)
+  await save.click()
+  await expect(button(page, 'Since 12:10')).toBeVisible()
+  await expect(pane(page).locator('.elapsed')).toHaveText(/^10:\d\d$/)
+  // The day before, with the keyboard.
+  await button(page, 'Since 12:10').click()
+  await page.getByLabel('Day', { exact: true }).fill('2026-12-14')
+  await page.getByLabel('Time', { exact: true }).fill('23:00')
+  await page.keyboard.press('Enter')
+  await expect(button(page, 'Since 2026-12-14 23:00')).toBeVisible()
+  await expect(pane(page).locator('.elapsed')).toHaveText(/^13:20:\d\d$/)
+  await page.reload()
+  await expect(button(page, 'Since 2026-12-14 23:00')).toBeVisible()
+  // Its text can be changed as well.
+  await button(page, 'Time entries').click()
+  await page.locator('#outline .text').last().click()
+  await page.keyboard.press('Control+A')
+  await page.keyboard.type('2026-12-15 12:15 – now Garden')
+  await expect(button(page, 'Since 12:15')).toBeVisible()
 })

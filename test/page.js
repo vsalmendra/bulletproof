@@ -61,6 +61,8 @@ export async function makeOlder(page) {
     const { items } = log.open(all)
     localStorage.setItem('bulletproof.outline', core.save(core.fromItems(items)))
     localStorage.removeItem('bulletproof.moved')
+    // What a page that was closed could not store in time. Older versions had nothing like it.
+    for (const key of Object.keys(localStorage)) if (key.startsWith('bulletproof.tail.')) localStorage.removeItem(key)
     await new Promise((yes, no) => { const r = indexedDB.deleteDatabase('bulletproof'); r.onsuccess = yes; r.onerror = r.onblocked = no })
   }, versions)
 }

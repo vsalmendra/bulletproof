@@ -170,6 +170,7 @@ dialog dd { margin: 0; text-align: right; }
 .pane .link { color: var(--accent); text-align: left; border-radius: 4px; }
 .pane .link:hover { text-decoration: underline; }
 .pane .link.sure { padding: 0 6px; }
+.pane .since { margin-left: 17px; }
 .pane .hint { margin: 8px 0 0; color: var(--soft); }
 .pane input.title { width: 100%; padding: 2px 6px; margin-left: -7px; border: 1px solid transparent; border-radius: 6px; background: none; font-weight: 600; }
 .pane input.title:hover { border-color: var(--line); }
@@ -297,13 +298,27 @@ body.timed #page { padding-left: 62px; }
 #suggest small { color: var(--soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .linkbox { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
 
+/* The items that the app itself adds: the calendar and the tracked time */
+.row.system .handle { color: var(--accent); }
+.row.system .handle::before { content: none; }
+.row.system .handle svg { width: 17px; height: 17px; stroke-width: 1.8; }
+.row.system.folded .handle { background: radial-gradient(circle, var(--line) 0 11.5px, transparent 12px); }
+.row.system .handle:hover { background: radial-gradient(circle, var(--faint) 0 11.5px, transparent 12px); }
+.row.system > .body > .text { color: var(--soft); font-weight: 550; }
+#title.system { position: relative; }
+#title.system > svg { position: absolute; left: 0; top: 5px; width: 23px; height: 23px; color: var(--accent); }
+#title.system > .text { padding-left: 33px; }
+
 /* Mirrors */
 .row.mirror .handle::before { width: 9px; height: 9px; border-radius: 2px; background: none; border: 2px solid var(--bullet); transform: rotate(45deg); }
 
 /* Editing the time of a task */
 .task .guess:hover, .task .time:hover { text-decoration: underline; }
 .times > :not(p) { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin: 8px 0; }
+.times .link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+dialog .actions button:disabled { opacity: .5; cursor: default; }
 .times input { width: 62px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); text-align: right; }
+.times input[type=date], .times input[type=time] { width: auto; }
 
 /* The pages about the app */
 .article { max-width: 680px; margin: 0 auto; padding: 32px 24px 80px; }

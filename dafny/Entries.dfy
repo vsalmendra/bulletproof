@@ -212,6 +212,29 @@ module Entries {
     NatRoundTrip(end);
   }
 
+  // The same for an entry that is running: its start is read back.
+  lemma {:isolate_assertions} RunningRoundTrip(s: seq<Item>, x: Item, start: nat, name: string, now: nat)
+    requires start <= now && start < EndOfTime()
+    requires x.text == EntryText(start, None, name) && Value(x, StartKey()) == NatText(start) && Flag(x, RunningKey())
+    ensures SpanOf(s, x, now).Some? && SpanOf(s, x, now).value.start == start && SpanOf(s, x, now).value.end == now
+  {
+    hide ReadMoment, DayText, ClockText, Trim, SkipBlank, ReadTime, ProjectName, LineName;
+    var t := x.text;
+    var tail := "now" + " " + name;
+    assert t == DayText(start) + " " + ClockText(start) + (Dash() + tail);
+    assert t[0..] == t;
+    MomentRoundTrip(t, 0, start, Dash() + tail);
+    var u := t[16..];
+    assert u == Dash() + tail;
+    assert t[16] == u[0] == ' ' && t[17] == u[1] == '–' && t[18] == u[2] == ' ';
+    assert t[19] == u[3] == 'n' && t[20] == u[4] == 'o' && t[21] == u[5] == 'w';
+    assert SkipBlank(t, 16) == 17 && SkipBlank(t, 18) == 19 by { reveal SkipBlank; }
+    assert t[19..22] == "now";
+    assert StartsAt(t, 19, "now");
+    assert ReadLine(t).Some? && ReadLine(t).value.start == start / 60 && ReadLine(t).value.end.None?;
+    NatRoundTrip(start);
+  }
+
   lemma SameDay(t: string, start: nat, end: nat, name: string)
     requires |t| >= 24 && t[19..] == ClockText(end) + " " + name
     requires start <= end && end / 86400 == start / 86400
