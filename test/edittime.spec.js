@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './page.js'
 
 test('the time of a task can be edited', async ({ page }) => {
   page.on('pageerror', e => { throw e })

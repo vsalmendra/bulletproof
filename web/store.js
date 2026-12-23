@@ -1,9 +1,11 @@
 // Browser storage: the outline, what was on screen, and when it was last
-// backed up.
+// backed up. The outline is in a log of changes, see journal.js.
 import * as core from './core.js'
+import { makeJournal } from './journal.js'
 import { command as cmd } from './core.js'
 
-const OUTLINE = 'bulletproof.outline'
+const OUTLINE = 'bulletproof.outline' // from older versions, which had all of it in one text
+const MOVED = 'bulletproof.moved' // which text that was when the log took it over
 const VIEW = 'bulletproof.view'
 const BACKUP = 'bulletproof.backup'
 const TIMER = 'bulletproof.timer' // from older versions
@@ -14,39 +16,84 @@ const readJson = key => {
   try { return JSON.parse(localStorage.getItem(key)) ?? {} } catch { return {} }
 }
 
-let current = null // the state to save
-let dirty = false
-let written = null // the text that is in storage
+const sleep = ms => new Promise(yes => setTimeout(yes, ms))
+
+/** Tells texts apart. */
+function mark(text) {
+  let h = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193)
+  return `${text.length}-${(h >>> 0).toString(16)}`
+}
+
+// Whether a change only notes when the page was last open.
+const SEEN = 'own-seen'
+const still = v => JSON.stringify({ ...v, n: 0, tab: 0, meta: (v.meta ?? []).filter(([k]) => k !== SEEN) })
+function seen(versions, find) {
+  let at = null
+  for (const v of versions) {
+    const had = find(v.id), time = v.meta?.find(([k]) => k === SEEN)
+    if (!had || !time || still(had) !== still(v)) return false
+    at = Number(time[1])
+  }
+  if (at) store.onSeen(at)
+  return true
+}
+
+let edits = 0 // counts the changes on this page
+let stored = 0 // how many of them are in the database
 let timer = 0
 let failed = false
+let fresh = false // whether the database is new
 
-// An outline without the note of when the page was last open.
-const SEEN = / _meta-own-seen="(\d*)"/g
-const still = text => text?.replace(SEEN, '')
+const journal = makeJournal({
+  items: () => store.state().dtor_doc.dtor_items,
+  async quiet() { while (store.busy()) await sleep(200) },
+  show: (items, again) => store.onOther(core.fromItems(items), again),
+  seen,
+})
+
+function report(e) {
+  if (e) console.error(e)
+  if (failed === !!e) return
+  failed = !!e
+  store.onFail(failed)
+}
 
 export const store = {
   choices: [['Every day', DAY], ['Every week', 7 * DAY], ['Every month', 30 * DAY], ['Never', 0]],
   // `since` is the time of the last backup, or of the first change without one.
   backup: { every: 7 * DAY, last: 0, since: 0, declined: 0, changed: false, ...readJson(BACKUP) },
   damaged: null,
+  /** The state of the page, and whether it is a bad moment to replace it. */
+  state: () => null,
+  busy: () => false,
   onFail: () => {},
   onOther: () => {},
   onSeen: () => {},
+  onLate: () => {},
 
   /** The saved state, or a new one. */
-  open() {
-    let text = null
-    try { text = localStorage.getItem(OUTLINE) } catch { /* reported when saving */ }
-    let state = null
-    if (text !== null) {
-      try { state = core.load(text) } catch (e) { console.error(e) }
-      if (!state) {
-        this.damaged = text
-        try { localStorage.setItem(DAMAGED, text) } catch { /* it stays in memory */ }
+  async open() {
+    let state
+    try {
+      const { items, bad, created } = await journal.open(() => this.older().dtor_doc.dtor_items)
+      state = core.fromItems(items)
+      fresh = created
+      if (bad.length) {
+        // A page with a part of the outline is better than none.
+        this.damaged = JSON.stringify(bad)
+        localStorage.setItem(DAMAGED, this.damaged)
+        await journal.repair(bad)
       }
+    } catch (e) {
+      console.error(e)
+      failed = true
+      state ??= this.older()
     }
-    written = text
-    if (!state) return core.fresh()
+    try {
+      const text = localStorage.getItem(OUTLINE)
+      if (text !== null && localStorage.getItem(MOVED) === null) localStorage.setItem(MOVED, mark(text))
+    } catch { /* it is only for a warning */ }
     const view = readJson(VIEW)
     if (view.hideDone) state = core.step(state, cmd.toggleHideDone())
     // Items are numbered by position when they are loaded.
@@ -54,53 +101,81 @@ export const store = {
     return state
   },
 
-  changed(state) {
-    current = state
-    dirty = true
-    clearTimeout(timer)
-    timer = setTimeout(() => this.flush(), core.count(state) > 3000 ? 1500 : 300)
+  /** The outline that an older version of the page stored, or a new one. */
+  older() {
+    let text = null
+    try { text = localStorage.getItem(OUTLINE) } catch { /* reported when saving */ }
+    if (text === null) return core.fresh()
+    let state = null
+    try { state = core.load(text) } catch (e) { console.error(e) }
+    if (!state) {
+      this.damaged = text
+      try { localStorage.setItem(DAMAGED, text) } catch { /* it stays in memory */ }
+    }
+    return state ?? core.fresh()
+  },
+  /** What a tab with an older version stored after the log took over, or null.
+      `forget` is called when the user has seen it. */
+  late() {
+    let text = null
+    try { text = localStorage.getItem(OUTLINE) } catch { /* there is none */ }
+    if (text === null || [null, mark(text)].includes(localStorage.getItem(MOVED))) return null
+    return { text, forget: () => localStorage.setItem(MOVED, mark(text)) }
   },
 
-  flush() {
+  changed() {
+    edits++
     clearTimeout(timer)
-    if (!dirty) return
+    timer = setTimeout(() => this.flush(), 300)
+  },
+
+  async flush() {
+    clearTimeout(timer)
+    if (stored === edits) return
+    const now = edits
     try {
-      const text = core.save(current)
-      if (text !== written) {
-        localStorage.setItem(OUTLINE, text)
-        const first = written === null
-        written = text
+      this.saveView()
+      if (await journal.save()) {
         if (!this.backup.changed) {
           this.backup.changed = true
           if (!this.backup.since) this.backup.since = Date.now()
           this.saveBackup()
         }
-        if (first) navigator.storage?.persist?.()
+        if (fresh) { fresh = false; navigator.storage?.persist?.() }
       }
-      localStorage.setItem(VIEW, JSON.stringify({ zoom: core.zoomIndex(current), hideDone: core.view(current).hideDone }))
-      dirty = false
-      if (failed) { failed = false; this.onFail(false) }
-    } catch (e) {
-      console.error(e)
-      failed = true
-      this.onFail(true)
-    }
+      stored = Math.max(stored, now)
+      report(null)
+    } catch (e) { report(e) }
+  },
+  saveView() {
+    const state = this.state()
+    localStorage.setItem(VIEW, JSON.stringify({ zoom: core.zoomIndex(state), hideDone: core.view(state).hideDone }))
+  },
+
+  /** Saves before the page is hidden or closed, when there may be no time to wait. */
+  async leave() {
+    if (stored === edits) return
+    let done = () => {}
+    try { this.saveView(); done = journal.note() } catch (e) { console.error(e) }
+    await this.flush()
+    if (!failed) done()
   },
 
   /** Whether everything is in the browser's storage. */
-  get safe() { return !dirty && !failed && this.damaged === null },
+  get safe() { return stored === edits && !failed && this.damaged === null },
+  get failed() { return failed },
 
   owner: false, // whether this tab is the one that notes the passing time
   /** Older versions kept a part of the time here and not in the outline. */
   oldTimer() { const { last, pending } = readJson(TIMER); return last > 0 ? { last, pending: pending ?? 0 } : null },
-  dropOldTimer() {
-    this.flush()
+  async dropOldTimer() {
+    await this.flush()
     if (this.safe) try { localStorage.removeItem(TIMER) } catch { /* it has no effect any more */ }
   },
 
   saveBackup() { try { localStorage.setItem(BACKUP, JSON.stringify(this.backup)) } catch { /* the outline matters more */ } },
-  backedUp() {
-    this.flush()
+  async backedUp() {
+    await this.flush()
     Object.assign(this.backup, { last: Date.now(), since: Date.now(), changed: false })
     this.saveBackup()
   },
@@ -112,24 +187,11 @@ export const store = {
   },
 }
 
-addEventListener('pagehide', () => store.flush())
-document.addEventListener('visibilitychange', () => { if (document.hidden) store.flush() })
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && store.state() && !failed) journal.pull().catch(console.error)
+})
 
-// Another tab saved. Show its version, unless this tab has newer changes.
 addEventListener('storage', e => {
   if (e.key === BACKUP) Object.assign(store.backup, readJson(BACKUP))
-  if (e.key !== OUTLINE || e.newValue === null || e.newValue === written) return
-  if (dirty && current && core.save(current) !== written) return store.flush()
-  if (still(e.newValue) === still(written)) {
-    // Only time has passed there, so this tab keeps its undo history.
-    written = e.newValue
-    const at = [...written.matchAll(SEEN)].at(-1)
-    if (at) store.onSeen(Number(at[1]))
-    return
-  }
-  let state = null
-  try { state = core.load(e.newValue) } catch (error) { console.error(error) }
-  if (!state) return
-  written = e.newValue
-  store.onOther(state)
+  if (e.key === OUTLINE) store.onLate()
 })

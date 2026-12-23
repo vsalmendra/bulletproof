@@ -47,7 +47,7 @@ export function watchForUpdates(page) {
         ready = v && v.version !== mine && v.version !== sessionStorage.getItem(TRIED) && await get(v) ? v.version : null
       }
       if (!ready || Date.now() - touched < QUIET || !page.ready()) return
-      const place = page.place()
+      const place = await page.place()
       if (!place) return
       sessionStorage.setItem(TRIED, ready)
       sessionStorage.setItem(PLACE, JSON.stringify(place))

@@ -59,6 +59,14 @@ export const save = (log, items) => { const [next, change] = L.Save(log, items);
 /** The log with the changes of others and then this tab's own. */
 export const yieldTo = (log, others, mine) => { const [next, change] = L.Yield(log, others, mine); return { log: next, change } }
 export const open = log => { const [next, items] = L.Open(log); return { log: next, items } }
+/** What is stored, for a page that shows the items of another log. */
+export const behind = (stored, shown) => L.Behind(stored, shown)
+/** The newest version of a bullet as a plain object, or null. */
+export function find(log, id) {
+  const t = log.dtor_table, i = Versions.__default.FindVer(t, uid(id))
+  return i < t.length ? toPlain(t[i]) : null
+}
+/** The number in `to` of the item that has the number `id` in `from`, or null. */
 export const again = (from, to, id) => { const r = L.Again(from, to, num(id)); return r.is_Some ? r.dtor_value.toNumber() : null }
 
 export const checkpointDue = (changes, versions, size) => L.CheckpointDue(num(changes), num(versions), num(size))

@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test, expect } from './page.js'
 import { createHash } from 'node:crypto'
 
 const MIN = 60000

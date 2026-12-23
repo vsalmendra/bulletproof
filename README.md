@@ -61,6 +61,16 @@ Counting time is not part of the undo history, and undoing an edit never changes
 
 These data are metadata of the items: pairs of a key and a value, saved in backups as `_meta-` attributes. Keys that start with `own-` belong to one item and are not copied.
 
+## How the outline is stored
+
+The outline is a log of changes in the browser's database (IndexedDB). Every item has a permanent name. A change holds a new version of each item that it touched, and versions are never edited. The outline is the newest version of every item.
+
+- Saving after typing stores one item and not the whole outline.
+- Tabs share one numbered log. The database lets one tab at a time add the next change. A tab that did not know the latest one takes it over first, so changes in several tabs are put together. If two change the same item, the later save wins for that item.
+- Now and then the log is put together in a checkpoint. The checkpoint before is kept, with the changes after it, and older ones are removed.
+- What was typed just before closing is noted in `localStorage`, in case the database gets it too late.
+- An outline from an older version, which was one text in `localStorage`, is taken over the first time, and that text is left as it was.
+
 ## What is proved
 
 | File | Contents | Main results |
@@ -78,14 +88,18 @@ These data are metadata of the items: pairs of a key and a value, saved in backu
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
 | `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
+| `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
+| `Place.dfy`, `Sort.dfy` | The order of items as numbers | The numbers put the items in the order of the outline |
+| `Rows.dfy` | From versions to an outline | Any set of versions gives a valid outline with every item once, even if devices moved items into each other |
+| `History.dfy` | Saving and reading the log | Reading gives back the outline that was saved. A change has only versions that are new, and nothing of other tabs is lost when changes are put together |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
-Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. `Base.dfy` has one run-time check, which stops the program if a sequence has more than 2³² elements.
+Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. There are a few run-time checks (`expect`), which stop the program instead of computing a wrong answer if a sequence has billions of elements.
 
 What the proofs do not cover:
 
 - Dafny itself: the verifier, the translation to JavaScript, its runtime library and bignumber.js.
-- `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
+- `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. That only one tab can add the next change relies on the browser's database. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
 - Whether the specifications say the right thing. For example, which part of a split item keeps the note is a choice, not a theorem.
 
 The tests in `test/` run the generated code on examples from other applications, and the whole app in a browser.
@@ -96,7 +110,7 @@ You need [Dafny 4.11](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0) 
 
 ```sh
 npm ci
-npm run verify        # check the proofs, about half a minute
+npm run verify        # check the proofs, one to three minutes
 npm run build         # generate the JavaScript and put the site in dist/
 npm run serve         # http://localhost:8123
 npm test              # test the generated code

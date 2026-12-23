@@ -156,6 +156,8 @@ export function step(state, cmd, now = Date.now()) {
 }
 export const fresh = () => clock.Start(api.Fresh())
 export const load = text => { const a = option(api.Load(toDafny(text))); return a && clock.Start(a) }
+/** The state for the items of the log. */
+export const fromItems = items => clock.Start(api.FromItems(items))
 export const save = state => fromDafny(api.Save(state))
 /** When the page was last open while time was tracked, or null. */
 export const lastSeen = state => option(clock.LastSeen(state.dtor_doc.dtor_items))?.toNumber() ?? null

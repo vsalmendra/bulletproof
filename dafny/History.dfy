@@ -387,6 +387,54 @@ module History {
     r := Some(out);
   }
 
+  // The versions d of the rows that were edited, in the order c.
+  lemma EachEdited(l: Log, s: seq<Item>, rows: seq<u32>, pos: seq<num>, d: seq<Ver>, c: seq<Ver>)
+    requires WF(s) && WF(l.rows) && |l.rows| == |s| == |l.uids| == |pos| && |s| < 0x8000_0000
+    requires forall i, j :: 0 <= i < j < |s| ==> l.uids[i] != l.uids[j]
+    requires forall k :: 0 <= k < |rows| ==> rows[k] as int < |s|
+    requires forall k :: 0 <= k < |s| ==> s[k].depth == l.rows[k].depth && (s[k] == l.rows[k] || k as u32 in rows)
+    requires forall k :: 0 <= k < |s| ==> Listed(l.table, l.rows, l.uids, pos, k)
+    requires forall v :: v in d ==> exists x :: 0 <= x < |rows| && Is(v, s, l.uids, pos, rows[x] as nat)
+    requires forall x :: 0 <= x < |rows| ==> Listed(d, s, l.uids, pos, rows[x] as nat)
+    requires Fresh(d, l.table) && multiset(c) == multiset(d) && Sort.Sorted(c, ByName)
+    ensures Table(c) && Fresh(c, l.table)
+    ensures forall v :: v in c ==> exists k :: 0 <= k < |s| && Is(v, s, l.uids, pos, k)
+    ensures forall k :: 0 <= k < |s| ==> Listed(c, s, l.uids, pos, k) || (Listed(l.table, s, l.uids, pos, k) && forall v :: v in c ==> v.id != l.uids[k])
+  {
+    var t, u := l.table, l.uids;
+    assert same: forall v :: v in c <==> v in d by {
+      assert forall v :: v in c <==> v in multiset(c);
+      assert forall v :: v in d <==> v in multiset(d);
+    }
+    assert Table(c) && Fresh(c, t) by {
+      reveal same;
+      Ordered(d, c);
+      forall i, k | 0 <= i < k < |c| ensures c[i] != c[k] { assert Before(c[i].id, c[k].id); }
+    }
+    forall v | v in c ensures exists k :: 0 <= k < |s| && Is(v, s, u, pos, k) {
+      reveal same;
+      var x :| 0 <= x < |rows| && Is(v, s, u, pos, rows[x] as nat);
+    }
+    forall k | 0 <= k < |s| ensures Listed(c, s, u, pos, k) || (Listed(t, s, u, pos, k) && forall v :: v in c ==> v.id != u[k]) {
+      reveal same;
+      if k as u32 in rows {
+        var x :| 0 <= x < |rows| && rows[x] == k as u32;
+        assert Listed(d, s, u, pos, rows[x] as nat);
+        var v :| v in d && Is(v, s, u, pos, k);
+        assert v in c;
+      } else {
+        SameUp(l.rows, s, k);
+        assert Listed(t, l.rows, u, pos, k);
+        var w :| w in t && Is(w, l.rows, u, pos, k);
+        assert Is(w, s, u, pos, k);
+        forall v | v in c ensures v.id != u[k] {
+          var x :| 0 <= x < |rows| && Is(v, s, u, pos, rows[x] as nat);
+          assert rows[x] as int != k;
+        }
+      }
+    }
+  }
+
   method SaveEdited(l: Log, s: seq<Item>, rows: seq<u32>, ghost pos: seq<num>) returns (c: seq<Ver>)
     requires Good(l) && |l.table| < 0x8000_0000 && Shows(l.table, l.rows, l.uids, pos)
     requires |l.rows| == |s| < 0x8000_0000 && Clean(s) && Sort.Different(rows)
@@ -405,7 +453,7 @@ module History {
     while j < m
       invariant j <= m && Fresh(out.Seq(), t)
       invariant forall v :: v in out.Seq() ==> exists x :: 0 <= x < j as int && Is(v, s, u, pos, rows[x] as nat)
-      invariant forall x :: 0 <= x < j as int ==> Listed(out.Seq(), s, u, pos, rows[x] as nat) || (s[rows[x]] == l.rows[rows[x]] && Listed(t, l.rows, u, pos, rows[x] as nat))
+      invariant forall x :: 0 <= x < j as int ==> Listed(out.Seq(), s, u, pos, rows[x] as nat)
     {
       var i := rows[j];
       assert Listed(t, l.rows, u, pos, i as nat);
@@ -428,26 +476,45 @@ module History {
     }
     var d := out.Seq();
     c := Sort.Sort(d, ByName);
-    assert forall v :: v in c <==> v in d by {
-      assert forall v :: v in c <==> v in multiset(c);
-      assert forall v :: v in d <==> v in multiset(d);
+    EachEdited(l, s, rows, pos, d, c);
+  }
+
+
+  // Saves an outline in which only the texts and marks of some rows are new.
+  method SaveFew(l: Log, s: seq<Item>, rows: seq<u32>) returns (r: Log, change: seq<Ver>, ghost u: seq<Uid>, ghost pos: seq<num>)
+    requires Good(l) && |l.table| < 0x8000_0000 && 0 < |l.rows| == |s| < 0x8000_0000 && Clean(s) && Sort.Different(rows)
+    requires forall k :: 0 <= k < |rows| ==> rows[k] as int < |s|
+    requires forall k :: 0 <= k < |s| ==> s[k].id == l.rows[k].id && s[k].depth == l.rows[k].depth && (s[k] == l.rows[k] || k as u32 in rows)
+    ensures Good(r) && r.tab == l.tab && GoodTable(change)
+    ensures r.table == Merge(l.table, change)
+    // What the log has now is this outline.
+    ensures Shows(r.table, s, u, pos)
+    ensures forall i :: 0 <= i < |s| ==> Name(s[i].id, u[i]) in r.names
+    ensures forall x, y :: x in l.table && y in change && x.id == y.id ==> Newer(y, x)
+    ensures forall v :: v in change ==> v !in l.table && if v.live then exists i :: 0 <= i < |s| && Is(v, s, u, pos, i) else v.id !in u
+  {
+    hide *;
+    reveal Good, Shown, GoodTable, Fresh;
+    var t := l.table;
+    u := l.uids;
+    pos :| Shows(t, l.rows, l.uids, pos);
+    change := SaveEdited(l, s, rows, pos);
+    ghost var c, p := change, pos;
+    assert few: forall v :: v in c ==> exists k :: 0 <= k < |s| && Is(v, s, u, p, k);
+    assert newer: forall x, y :: x in t && y in c && x.id == y.id ==> Newer(y, x);
+    MergeWins(t, change);
+    r := l.(table := Merge(t, change), rows := s);
+    assert shows: Shows(r.table, s, u, pos) by { reveal Shows; Now(t, change, r.table, s, u, pos); }
+    assert names: forall i :: 0 <= i < |s| ==> Name(s[i].id, u[i]) in r.names;
+    forall v | v in change ensures Unused(l.tab, l.next, v.id) && GoodVer(v) && v.live && v !in t {
+      reveal few, newer, names;
+      var i :| 0 <= i < |s| && Is(v, s, u, p, i);
+      assert v.live && v.id == u[i] && GoodVer(v) by { reveal *; }
+      assert Name(s[i].id, u[i]) in l.names;
+      if v in t { assert Newer(v, v); assert false by { reveal *; } }
     }
-    Ordered(d, c);
-    forall i, k | 0 <= i < k < |c| ensures c[i] != c[k] { assert Before(c[i].id, c[k].id); }
-    forall k | 0 <= k < |s| ensures Listed(c, s, u, pos, k) || (Listed(t, s, u, pos, k) && forall v :: v in c ==> v.id != u[k]) {
-      if k as u32 in rows {
-        var x :| 0 <= x < |rows| && rows[x] == k as u32;
-        assert Listed(d, s, u, pos, rows[x] as nat) || Listed(t, l.rows, u, pos, k);
-        if Listed(d, s, u, pos, k) { var v :| v in d && Is(v, s, u, pos, k); assert v in c; }
-      } else {
-        assert Listed(t, l.rows, u, pos, k);
-        var w :| w in t && Is(w, l.rows, u, pos, k);
-        assert Is(w, s, u, pos, k);
-        forall v | v in c ensures v.id != u[k] {
-          var x :| 0 <= x < |rows| && Is(v, s, u, pos, rows[x] as nat);
-        }
-      }
-    }
+    forall v | v in r.table ensures Unused(l.tab, l.next, v.id) && GoodVer(v) { assert v in change || v in t; }
+    reveal few, newer, shows, names;
   }
 
   // Saves an outline: the change is what has to be added to the log. If nothing
@@ -467,15 +534,26 @@ module History {
     if |l.rows| > 0 {
       var e := Edited(l.rows, s);
       if e.Some? {
-        u := l.uids;
-        pos :| Shows(t, l.rows, l.uids, pos);
-        change := SaveEdited(l, s, e.value, pos);
-        MergeWins(t, change);
-        r := l.(table := Merge(t, change), rows := s);
-        Now(t, change, r.table, s, u, pos);
+        r, change, u, pos := SaveFew(l, s, e.value);
         return;
       }
     }
+    r, change, u, pos := SaveAll(l, s);
+  }
+
+  // Compares all items, and not only the one that was typed in.
+  method SaveAll(l: Log, s: seq<Item>) returns (r: Log, change: seq<Ver>, ghost u: seq<Uid>, ghost pos: seq<num>)
+    requires Good(l) && WF(s) && Clean(s) && Distinct(s)
+    ensures Good(r) && r.tab == l.tab && GoodTable(change)
+    ensures r.table == Merge(l.table, change)
+    // What the log has now is this outline.
+    ensures Shows(r.table, s, u, pos)
+    ensures forall i :: 0 <= i < |s| ==> Name(s[i].id, u[i]) in r.names
+    ensures forall x, y :: x in l.table && y in change && x.id == y.id ==> Newer(y, x)
+    ensures forall v :: v in change ==> v !in l.table && if v.live then exists i :: 0 <= i < |s| && Is(v, s, u, pos, i) else v.id !in u
+    requires |s| < 0x8000_0000 && |l.table| < 0x8000_0000 && |l.names| < 0x8000_0000
+  {
+    var t := l.table;
     var names, uids, next := NameRows(l, s);
     u := uids;
     var c;
@@ -564,7 +642,7 @@ module History {
   // Adds a change, or a checkpoint, that another tab or device wrote.
   method Receive(l: Log, c: seq<Ver>) returns (r: Log)
     requires Good(l) && GoodTable(c)
-    ensures Good(r) && r.tab == l.tab && r.names == l.names && r.table == Merge(l.table, c)
+    ensures Good(r) && r.tab == l.tab && r.next >= l.next && r.names == l.names && r.table == Merge(l.table, c)
   {
     var n := Len(c);
     var next := l.next;
@@ -586,7 +664,7 @@ module History {
   method Open(l: Log, ghost known: bool, ghost s: seq<Item>, ghost u: seq<Uid>, ghost pos: seq<num>)
     returns (r: Log, items: seq<Item>)
     requires Good(l) && (known ==> Shows(l.table, s, u, pos))
-    ensures Good(r) && r.table == l.table && r.tab == l.tab
+    ensures Good(r) && r.table == l.table && r.tab == l.tab && r.next == l.next
     ensures WF(items) && Clean(items) && |r.names| == |items|
     ensures forall k :: 0 <= k < |items| ==> items[k].id == k && r.names[k].id == k
     ensures forall v :: v in l.table && v.live ==> exists k :: 0 <= k < |items| && r.names[k].uid == v.id
@@ -635,6 +713,14 @@ module History {
     forall v | v in change ensures GoodVer(v) { var i :| 0 <= i < |change| && change[i] == v; assert mine[i] in mine; }
     MergeWins(m.table, change);
     r := Receive(m, change);
+  }
+
+  // What is stored, for a page whose items are numbered as in `shown`.
+  function Behind(stored: Log, shown: Log): (r: Log)
+    requires Good(stored) && Good(shown) && stored.tab == shown.tab && stored.next <= shown.next
+    ensures Good(r) && r.table == stored.table && r.names == shown.names
+  {
+    Log(stored.tab, shown.next, stored.table, shown.names, [], [])
   }
 
   // ----- Checkpoints -----
