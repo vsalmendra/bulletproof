@@ -292,8 +292,9 @@ export function makePane(page) {
       const done = page.shown.rows.filter(r => r.done).length
       if (page.shown.timed && doneCount?.zoom === page.shown.title?.id && done > doneCount.n && doneCount.rows === page.shown.rows.length) beep(1320, 0, 0.1, 0.05)
       doneCount = { zoom: page.shown.title?.id, n: done, rows: page.shown.rows.length }
+      if (prefs.open) page.opened()
       box.hidden = !prefs.open
-      document.body.classList.toggle('withpane', prefs.open)
+      document.body.classList.toggle('withpane', prefs.open || page.calendarOpen)
       $('clock').setAttribute('aria-expanded', prefs.open)
       $('clock').classList.toggle('on', !!p.tracking)
       if (prefs.open) {
@@ -315,6 +316,7 @@ export function makePane(page) {
     later() { clearTimeout(waiting); waiting = setTimeout(() => this.draw(), 250) },
     /** Opens the pane when the page is a timed list. */
     arrived() { if (p.list && !prefs.open) { set({ open: true }); this.draw() } },
+    close() { if (prefs.open) { set({ open: false }); this.draw() } },
     toggle() { set({ open: !prefs.open }); this.draw() },
     space() {
       if (p.tracking) pause()

@@ -16,11 +16,18 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open. Restoring accepts those of other outliners too.
 
+- A calendar that collects every item with a date. See below.
 - Track time on projects, and work through timed tasks. See below.
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
 Compared to Workflowy it leaves out sharing, sync, mirrors, boards, formatting, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+
+## Calendar
+
+Every item that mentions a date, in its text or its note, is in the calendar on that day: tasks, sessions and time entries alike. Dates are written as `2026-12-15`, `15 Dec 2026` or `December 15, 2026`. The calendar opens beside the outline. A dot marks the days that have something, and choosing a day lists its items.
+
+A day can also have a page of its own to write on. It is an item under "Calendar", made when it is first opened.
 
 ## Time tracking
 
@@ -50,6 +57,7 @@ These data are metadata of the items: pairs of a key and a value, saved in backu
 | `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children |
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
 | `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
+| `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Every session and entry is, as long as its text starts with its date |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. `Base.dfy` has one run-time check, which stops the program if a sequence has more than 2³² elements.

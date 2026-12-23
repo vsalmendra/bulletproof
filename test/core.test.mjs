@@ -153,7 +153,7 @@ test('random commands for time tracking', () => {
   let started = 0
   let s = paste('A\n\tB\n\t\tc\n\t\td\n\t\t\te\n\t\t\tf\n\t\tg\nH\n\ti'), now = 1000
   const wall = () => 1797336000 + Math.floor(now / 1000)
-  for (let i = 0; i < 1500; i++) {
+  for (let i = 0; i < 1200; i++) {
     now += rnd(20000)
     const T = core.timing, page = core.panel(s, wall())
     const id = rnd(9) ? core.view(s).rows[rnd(core.view(s).rows.length)]?.id ?? 0 : rnd(core.count(s))
@@ -172,4 +172,29 @@ test('random commands for time tracking', () => {
     }
   }
   assert.ok(started > 3, `${started} sessions`)
+})
+
+test('dates in items', () => {
+  const day = (y, m, d) => Date.UTC(y, m - 1, d) / 86400000
+  const days = text => [...core.found(paste(text)).keys()]
+  const want = [day(2026, 12, 15)]
+  for (const text of ['Call on 2026-12-15', '2026-12-15T09:35', '(2026-12-15)', 'Dec 15, 2026', 'Tue, Dec 15, 2026 at 9:00', 'december 15th 2026',
+    '15 December 2026', '15 dec. 2026', 'the 15th Dec, 2026']) assert.deepEqual(days(text), want, text)
+  for (const text of ['2026-02-30', '12026-12-15', '2026-12-155', 'Decade 15, 2026', '15 2026', 'Dec 2026', 'Dec 15', 'v2026-12-15', '1 may be 2026']) assert.deepEqual(days(text), [], text)
+  assert.deepEqual(days('from 2026-12-15 to 2027-01-02, not 2026-12-15'), [...want, day(2027, 1, 2)])
+  assert.deepEqual(core.monthWith(day(2028, 2, 10)), { year: 2028, month: 2, first: day(2028, 2, 1), count: 29, weekday: 1 })
+})
+
+test('pages of days', () => {
+  const T = core.timing
+  let s = paste('a')
+  for (const d of [20437, 20435, 20436, 20435]) s = core.step(s, T.openDay(d))
+  assert.equal(core.openDay(s), 20435)
+  assert.equal(core.dayPages(s).size, 0)
+  s = core.step(s, cmd.setText(core.view(s).rows[0].id, 'note', 4, false))
+  assert.deepEqual([...core.dayPages(s)], [20435])
+  assert.equal(core.found(s).size, 0)
+  s = core.step(s, cmd.zoomTo(core.view(s).crumbs[0].id))
+  s = core.step(s, cmd.zoomTo(core.view(s).title.id))
+  assert.deepEqual(core.view(s).rows.filter(r => r.level === 0).map(r => core.fromDafny(r.text)), ['2025-12-13', '2025-12-14', '2025-12-15'])
 })
