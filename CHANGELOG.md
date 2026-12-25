@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.4.1 (2026-12-25)
+
+- The page about the app and the privacy policy now say clearly that Bulletproof comes without any guarantee, so keep backups of what matters to you.
+- Nothing changes for your outlines.
+
 ## 0.4.0 (2026-12-23)
 
 - The cloud at the top shows if your outline is saved. A green check mark means that everything you wrote is in Google Drive. Three dots mean that new changes are still waiting to be saved there.

@@ -306,6 +306,7 @@ const written = (drive, folder) => [...new Set(drive.inside(folder).flatMap(f =>
 test('it has to be connected before anything can be written', async ({ browser }) => {
   const page = await device(browser)
   await expect(page.locator('#gate h1')).toHaveText('Welcome to Bulletproof')
+  await expect(page.locator('#gate').getByRole('link', { name: 'No warranty' })).toHaveAttribute('href', 'about.html#warranty')
   await page.keyboard.type('a')
   await page.locator('#outline .text').click({ force: true, timeout: 1000 }).catch(() => {})
   await page.keyboard.type('b')
