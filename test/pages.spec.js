@@ -7,6 +7,10 @@ test('the menu leads to the privacy policy, and that to the page about the app',
   await page.getByRole('menuitem', { name: 'Privacy policy' }).click()
   const policy = await opened
   await expect(policy.getByRole('heading', { level: 1 })).toHaveText('Privacy policy')
+  await policy.getByRole('link', { name: 'Read more about this' }).click()
+  await expect(policy.getByRole('heading', { name: 'No warranty' })).toBeInViewport()
+  await expect(policy.getByText('you can lose data')).toBeVisible()
+  await policy.goBack()
   await policy.getByRole('link', { name: 'Bulletproof', exact: true }).click()
   await expect(policy.getByRole('heading', { level: 1 })).toHaveText('Bulletproof')
   await expect(policy.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', 'privacy.html')

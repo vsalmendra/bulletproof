@@ -1152,6 +1152,7 @@ function showGate(on) {
     el('p', { textContent: 'Your outlines are saved in your own Google Drive, each in a folder of its own. A copy stays in this browser, so you can go on without a connection.' }),
     ...blank() ? [] : [el('p', { textContent: 'The outline below is safe in this browser. Connect to go on writing, and it is saved to your Drive too.' })],
     el('p', { textContent: 'The app can only see the files that it makes itself, and there is no server in between. Google gives access for an hour at a time. After that, click “Reconnect” when you want to save there again.' }),
+    el('p', {}, 'The app comes without any guarantee, so download a backup now and then. ', el('a', { href: 'about.html#warranty', textContent: 'No warranty' })),
     el('div', { className: 'actions' },
       el('button', { type: 'button', className: 'main', textContent: 'Connect Google Drive', onclick: connectDrive }),
       ...blank() ? [] : [el('button', { type: 'button', textContent: 'Download it', onclick: download })]),

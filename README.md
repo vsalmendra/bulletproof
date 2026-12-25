@@ -162,6 +162,12 @@ Every pull request is a release with a version and release notes, and they are m
 
 The generated JavaScript is not committed. `.github/workflows/site.yml` checks the proofs, generates it, runs the tests, deploys `main` to GitHub Pages, and adds a GitHub release. For that, set the source to "GitHub Actions" under Settings → Pages.
 
+## No warranty
+
+Bulletproof is provided as it is, without any warranty or guarantee. It can have errors, and you can lose data. It can also change, stop working or be discontinued at any time, without notice. The proofs do not change this: they cover only what is described above.
+
+You use it at your own risk. As far as the law allows, its developer is not responsible for any loss or damage that comes from using the app or from not being able to use it, including lost data. Sections 15 to 17 of the [license](LICENSE) have the details. Download a backup regularly, and keep it somewhere else.
+
 ## License
 
 [GNU Affero General Public License, version 3](LICENSE). The licenses of the libraries that the site includes are in [`web/notices.txt`](web/notices.txt).
