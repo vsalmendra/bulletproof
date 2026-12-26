@@ -17,7 +17,7 @@ mkdirSync(at('dist'), { recursive: true })
 
 // `npm run verify` checks the proofs; pass --verify to check them here too.
 const verify = process.argv.includes('--verify') ? ['--verify-included-files'] : ['--no-verify']
-execFileSync(dafny, ['translate', 'js', at('dafny/Timer.dfy'), at('dafny/History.dfy'), at('dafny/Sync.dfy'), at('dafny/Undo.dfy'), at('dafny/Outlines.dfy'), '--include-runtime', ...verify, '--output', at('build/core')],
+execFileSync(dafny, ['translate', 'js', at('dafny/Timer.dfy'), at('dafny/History.dfy'), at('dafny/Sync.dfy'), at('dafny/Undo.dfy'), at('dafny/Outlines.dfy'), at('dafny/Vault.dfy'), '--include-runtime', ...verify, '--output', at('build/core')],
   { stdio: 'inherit' })
 
 // The generated file is a script for Node. Make it a module for browsers too.
@@ -27,10 +27,21 @@ if (!generated.includes(header)) throw new Error('The output of Dafny has change
 writeFileSync(at('dist/generated.js'),
   "import BigNumber from './bignumber.js'\n" +
   generated.replace(header, '') +
-  '\nexport { _dafny, BigNumber, Base, Text, Outline, Edits, Opml, Paste, App, Entries, Timer, Dates, Calendar, Format, Mirror, Versions, History, Sync, Undo, Outlines }\n')
+  '\nexport { _dafny, BigNumber, Base, Text, Outline, Edits, Opml, Paste, App, Entries, Timer, Dates, Calendar, Format, Mirror, Versions, History, Sync, Undo, Outlines, Vault }\n')
 
 cpSync(at('web'), at('dist'), { recursive: true })
 cpSync(at('node_modules/bignumber.js/bignumber.mjs'), at('dist/bignumber.js'))
+// Of the libraries for encryption, only the files that are used. They import each
+// other, and get names that fit in one folder.
+for (const [name, files] of [['ciphers', ['chacha', '_arx', '_poly1305', 'utils']], ['hashes', ['argon2', 'hkdf', 'hmac', 'sha2', 'blake2', '_blake', '_md', '_u64', 'utils']]]) {
+  for (const f of files) {
+    const text = readFileSync(at('node_modules/@noble', name, `${f}.js`), 'utf8').replace(/^(import .* from )'\.\/(\w+)\.js'/gm, (_, start, from) => {
+      if (!files.includes(from)) throw new Error(`@noble/${name} needs ${from}.js, which is not in the site`)
+      return `${start}'./noble-${name}-${from}.js'`
+    })
+    writeFileSync(at(`dist/noble-${name}-${f}.js`), text)
+  }
+}
 cpSync(at('LICENSE'), at('dist/LICENSE.txt'))
 
 // The release notes are part of the code, so the version that the app shows is

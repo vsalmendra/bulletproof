@@ -45,6 +45,12 @@ const D = Outlines.__default
 const toEntries = list => _dafny.Seq.from(list.map(e => Outlines.Entry.create_Entry(toDafny(e.id), toDafny(e.account), toDafny(e.folder), e.main)))
 const toFolders = list => _dafny.Seq.from(list.map(f => Outlines.Folder.create_Folder(toDafny(f.id), f.main)))
 
+/** Those of the folders that no outline has left. */
+const current = folders => {
+  const left = [...folders.flatMap(f => f.was), ...list().flatMap(e => e.old ?? [])]
+  return D.Current(toFolders(folders), _dafny.Seq.from(left.map(id => toDafny(id))))
+}
+
 export const outlines = {
   mine,
   get all() { return list() },
@@ -78,18 +84,24 @@ export const outlines = {
   /** Adds the outlines of an account that this browser does not know, and takes
       over new names. `folders` are those on Google Drive, the oldest first. */
   adopt(account, folders) {
-    const was = list(), now = Array.from(D.Adopt(toEntries(was), toDafny(account), toFolders(folders)))
+    // Those that are in another folder now, because they were encrypted, come first.
+    const before = list(), moves = folders.flatMap(f => f.was.map(from => Outlines.Move.create_Move(toDafny(from), toDafny(f.id))))
+    const was = Array.from(D.Follow(toEntries(before), toDafny(account), _dafny.Seq.from(moves)), (e, i) => {
+      const x = before[i], folder = fromDafny(e.dtor_folder)
+      return x.folder === folder ? x : { ...x, folder, main: e.dtor_main, old: [...x.old ?? [], x.folder] }
+    })
+    const now = Array.from(D.Adopt(toEntries(was), toDafny(account), current(folders)))
     const byId = new Map(folders.map(f => [f.id, f]))
     const next = now.map((e, i) => {
       const x = was[i] ?? { id: fromDafny(e.dtor_id), account, folder: fromDafny(e.dtor_folder), main: e.dtor_main }
       const f = x.account === account && !x.renamed ? byId.get(x.folder) : null
       return f ? { ...x, name: nameOf(f.name) } : x
     })
-    if (JSON.stringify(next) !== JSON.stringify(was)) write(next)
+    if (JSON.stringify(next) !== JSON.stringify(before)) write(next)
   },
   /** The folder for an outline that has none, or `{ make, main }`. */
   choose(account, folders, before, blank) {
-    const c = D.Choose(toEntries(list()), toDafny(account), toFolders(folders), toDafny(before), blank)
+    const c = D.Choose(toEntries(list()), toDafny(account), current(folders), toDafny(before), blank)
     if (c.is_New) return { make: true, main: c.dtor_main }
     const id = fromDafny(c.dtor_folder.dtor_id)
     return folders.find(f => f.id === id)

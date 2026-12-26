@@ -109,6 +109,19 @@ In a folder, each file is a change, or a checkpoint with everything so far.
 
 To run your own copy, make an OAuth client ID for a web application in the Google Cloud console and put it in `web/google.js`. It is not a secret.
 
+## Encryption
+
+This is not offered in the app yet. To try it with an outline that you can lose, run `localStorage.setItem('bulletproof.try', 'encryption')` in the browser's console, and "Encrypt this outline…" is in the menu. An outline that is encrypted opens without that.
+
+Each outline can be encrypted with a password of its own, in the browser and on Google Drive.
+
+- **The key.** A random key encrypts the outline, with XChaCha20-Poly1305. Only locked copies of it are stored. One opens with the password, which goes through Argon2id with 64 MB of memory, and one with a recovery code. Without both, the outline is lost for good. A new password makes a new locked copy, and the outline is not written again.
+- **What is encrypted.** On Google Drive, what is in every file. In the browser, the log, the checkpoints, the undo history and the note of what was typed last. Each piece is tied to its place, so that they cannot be swapped unnoticed.
+- **What is not.** The name of the outline, the account, and the number, size and time of changes. Backups are readable too.
+- **When the app asks.** Once each time it is opened. Other tabs get the key from a tab that has it. While a page is loaded again, the key is in `sessionStorage` for a moment, which a browser can write to the disk. "Lock" in the menu closes the outline in all tabs.
+- **Turning it on or off** moves the outline to a new folder, in which all files are encrypted, or none. The copy there is read back and compared. Then the last file of the old folder says where the outline is now. It takes the number of the next change, so no other device can add one after it. The old files are deleted for good, and the old folder goes to the trash. If this stops halfway before that last file, the outline stays as it was, and after it, any device can finish.
+- **Other devices** follow to the new folder and ask for the password. What they had not sent yet is kept and sent encrypted. If the new folder is readable, they ask before they go on, because someone else could have put it there.
+
 ## What is proved
 
 | File | Contents | Main results |
@@ -133,6 +146,7 @@ To run your own copy, make an OAuth client ID for a web application in the Googl
 | `History.dfy` | Saving and reading the log | Reading gives back the outline that was saved. A change has only versions that are new, and nothing of other tabs is lost when changes are put together |
 | `Undo.dfy` | Undo on the log | Taking a step back gives what was there before it. A part of an item that someone else changed since then stays as it is. Redo gives back what undo took away |
 | `Sync.dfy` | Files on Google Drive | A device that reads the chosen files has every change. Removing old files never removes one that is needed |
+| `Vault.dfy` | Turning encryption on and off | The old folder is only removed when a copy of everything that was ever written to it was read back, and nobody can add to it any more. A folder that is encrypted never gets a readable file. A longer password never counts as weaker |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. There are a few run-time checks (`expect`), which stop the program instead of computing a wrong answer if a sequence has billions of elements.
@@ -140,6 +154,7 @@ Nothing is assumed: there are no `assume` statements, axioms or external functio
 What the proofs do not cover:
 
 - Dafny itself: the verifier, the translation to JavaScript, its runtime library and bignumber.js.
+- The ciphers, which are from the noble libraries, and that the files on Google Drive and in the browser are what the app wrote there.
 - `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. That only one tab can add the next change relies on the browser's database, and that only one device can, on Google Drive refusing an id that is taken. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
 - Whether the specifications say the right thing. For example, which part of a split item keeps the note is a choice, not a theorem.
 

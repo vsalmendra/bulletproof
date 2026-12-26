@@ -7,13 +7,21 @@
 // one device can write the next change. The others read it first, and then try
 // the one after it. In case Google ever accepts an id from two devices at the
 // same moment, each device reads the files again that it just wrote or read.
+//
+// To encrypt an outline, or the reverse, it moves to a new folder. There all
+// files are encrypted, or none. The last file of the old folder says where the
+// outline is now. It has the number of the next change, so nobody can add one
+// after it. Vault.dfy has the order of the steps, and proves that nothing is
+// lost. An encrypted folder also has the locked copies of the key, `keys 1.json`.
 import * as core from './core.js'
 import * as log from './log.js'
-import { DriveError, getAccess, makeDrive, tokens } from './google.js'
+import { DriveError, getAccess, makeDrive, toWas, tokens, wasIn } from './google.js'
 import { makeJournal } from './journal.js'
 import { NAME, baseOf, folderName, nameOf, outlines } from './outlines.js'
+import { fromBase64, isSealed, keys, makeVault, meet, nextStep, toBase64 } from './vault.js'
 
-const FORMAT = 1
+const FORMAT = 1 // of readable files
+const SEALED = 2 // of encrypted ones, and of the last file of a folder
 const SOON = 4000 // after a change, so that typing makes few files
 const OFTEN = 30000 // between looks for the changes of others
 const DAY = 86400000
@@ -27,8 +35,8 @@ export const statusOf = id => { try { return JSON.parse(localStorage.getItem(key
 
 /** The work for one outline. `data` is the part of its journal about Google
     Drive, `flush()` stores what is only on the page so far, and `share()` notes
-    how it goes. */
-function makeWork(id, data, flush, share) {
+    how it goes. `convert` is that of the store, for the open outline. */
+function makeWork(id, data, flush, share, convert) {
   const entry = () => outlines.find(id) ?? { account: '', folder: '' }
   const token = () => tokens.of(entry().account)
   const drive = makeDrive(token)
@@ -38,10 +46,58 @@ function makeWork(id, data, flush, share) {
     const m = /^(change|checkpoint) (\d+)\.json$/.exec(f.name)
     return m && { id: f.id, whole: m[1] === 'checkpoint', n: Number(m[2]), at: Date.parse(f.createdTime) }
   }
-  function check(file) {
-    if (file.format > FORMAT) throw new DriveError('other', 'A newer version of this page saved to Google Drive. Reload the page.')
-    return file
+  const placeOf = (folder, kind, { n, next, key }) => ['file', folder, kind, n, next, key].join(' ')
+  /** The content of a new file. `kind` is 'change' or 'checkpoint'. */
+  const wrap = (vault, folder, kind, about, content) => isSealed(vault?.id ?? '')
+    ? { format: SEALED, ...about, box: toBase64(vault.seal(placeOf(folder, kind, about), content)) }
+    : { format: content.moved ? SEALED : FORMAT, ...about, ...content }
+  function unwrap(vault, folder, kind, file) {
+    if (file.format > SEALED) throw new DriveError('other', 'A newer version of this page saved to Google Drive. Reload the page.')
+    if (!vault && !file.box) return file
+    try {
+      const { box, ...about } = file
+      return { ...about, ...vault.open(placeOf(folder, kind, about), fromBase64(box)) }
+    } catch (e) {
+      console.error(e)
+      throw new DriveError('other', 'A file on Google Drive is damaged.')
+    }
   }
+  /** A file of this outline. If it is the last one of its folder, the outline
+      goes on in another one. */
+  function check(file, kind = 'change') {
+    const e = entry(), r = unwrap(data.vault, e.folder, kind, file)
+    if (r.moved) {
+      if (outlines.all.some(x => x.account === e.account && x.folder === r.moved)) throw new DriveError('gone', 'This outline is in the list twice.')
+      outlines.change(id, { folder: r.moved, main: false, old: [...e.old ?? [], e.folder] })
+      throw new DriveError('moved', 'This outline is in another folder now.')
+    }
+    return r
+  }
+
+  // ----- The locked copies of the key -----
+
+  const keysIn = files => files.map(f => ({ id: f.id, n: Number(/^keys (\d+)\.json$/.exec(f.name)?.[1] ?? 0) })).filter(f => f.n).sort((a, b) => b.n - a.n)
+  const filesIn = folder => drive.list(`'${folder}' in parents and trashed=false`)
+  const writeKeys = async (folder, about) => drive.write({ id: await drive.newName(), name: `keys ${about.n}.json`, parents: [folder] }, { format: SEALED, about })
+  /** The newest list of them on Google Drive. */
+  async function locks(files) {
+    const [f] = keysIn(files ?? await filesIn(entry().folder)), about = f && (await drive.read(f.id))?.about
+    if (!about) throw new DriveError('missing', 'The key of this outline is not on Google Drive.')
+    return about
+  }
+  /** Changes the list, and deletes the older ones for good, because an old
+      password opens them. `f` gives the new list. */
+  async function changeLocks(f) {
+    await enter()
+    const { folder } = entry(), files = await filesIn(folder), about = await locks(files)
+    if (about.id !== data.vault?.id) throw new DriveError('other', 'This outline has another key now.')
+    const next = { ...about, n: about.n + 1, locks: await f(about.locks) }
+    await writeKeys(folder, next)
+    await data.setLocks(next)
+    for (const old of keysIn(files)) await drive.remove(old.id)
+  }
+
+  const kindOf = (vault, main) => vault ? { bulletproof: 'sealed', vault: vault.id } : { bulletproof: main ? 'outline' : 'more' }
 
   /** Makes sure that the folder is there, and that the log knows it. Nothing is
       written anywhere else: neither to a folder that was deleted, nor to one of
@@ -59,17 +115,27 @@ function makeWork(id, data, flush, share) {
     let e = entry()
     if (e.make) {
       try {
-        await drive.makeFolder({ id: e.folder, name: folderName(e.name), appProperties: { bulletproof: e.main ? 'outline' : 'more', first: e.make } })
+        await drive.makeFolder({ id: e.folder, name: folderName(e.name), appProperties: { ...kindOf(data.vault, e.main), first: e.make } })
       } catch (x) { if (x.kind !== 'taken') throw x } // it was made before, and the answer got lost
+      if (data.vault && !keysIn(await filesIn(e.folder)).length) await writeKeys(e.folder, data.vault.about)
       outlines.change(id, { make: undefined, renamed: undefined })
     }
-    const about = await drive.about(e.folder), account = e.account
+    let about = await drive.about(e.folder)
+    const account = e.account, there = () => outlines.mayWrite(entry(), account, !!about && !about.trashed)
+    if (!there()) {
+      // It may be in another folder now.
+      outlines.adopt(account, await drive.folders())
+      about = await drive.about(entry().folder)
+    }
     e = entry()
-    if (!outlines.mayWrite(e, account, !!about && !about.trashed)) throw new DriveError('gone', 'The folder of this outline is not on Google Drive any more.')
+    if (!there()) throw new DriveError('gone', 'The folder of this outline is not on Google Drive any more.')
     if (e.renamed) {
       if (about.name !== folderName(e.name)) await drive.rename(e.folder, folderName(e.name))
       if (entry().name === e.name) outlines.change(id, { renamed: undefined })
     } else if (nameOf(about.name) !== e.name) outlines.change(id, { name: nameOf(about.name) })
+    const way = meet(data.vault?.id ?? '', about.appProperties.vault ?? '')
+    if (way === 'Unlock') throw new DriveError('locked', 'This outline was encrypted on another device.')
+    if (way === 'AskReadable') throw new DriveError('readable', 'This outline is not encrypted on Google Drive any more.')
 
     const state = await data.state()
     if (state?.folder !== e.folder) {
@@ -77,13 +143,18 @@ function makeWork(id, data, flush, share) {
       share({ up: null, waiting: true })
       await data.set({ on: true, folder: e.folder, n: 0, next: about.appProperties.first, up: null, checkpoint: 0, versions: 0 })
     } else if (!state.on) await data.sent({ on: true })
+    return about.appProperties
   }
 
   /** Lists the folder and takes over what is new. This is for the start, and
       once a day, because devices that were away for long need a checkpoint. */
   async function look() {
     const state = await data.state(), { folder } = state
-    const files = (await drive.list(`'${folder}' in parents and trashed=false`)).map(parse).filter(Boolean)
+    const all = await filesIn(folder), files = all.map(parse).filter(Boolean)
+    if (data.vault && keysIn(all)[0]?.n > data.vault.about.n) {
+      const about = await locks(all)
+      if (about.id === data.vault.id) await data.setLocks(about)
+    }
     const now = Math.max(0, ...files.map(f => f.at)) // the clock here may be wrong
     for (const f of files) f.age = now - f.at
     const want = log.toRead(files, state.n), twice = log.twice(files)
@@ -93,7 +164,7 @@ function makeWork(id, data, flush, share) {
         for (let f; (f = todo.pop());) {
           const file = await drive.read(f.id)
           if (!file) throw new DriveError('missing', 'A file on Google Drive is missing.')
-          found.push(check(file))
+          found.push(check(file, f.whole ? 'checkpoint' : 'change'))
         }
       }))
       const last = found.find(f => f.n === want.top)
@@ -116,9 +187,9 @@ function makeWork(id, data, flush, share) {
   async function recheck() {
     const { recheck = [] } = await data.state()
     for (const { id, key, up } of recheck) {
-      const file = await drive.read(id)
-      if (!file || file.key === key) continue
-      check(file)
+      const read = await drive.read(id)
+      if (!read || read.key === key) continue
+      const file = check(read)
       if (up !== undefined) await data.sent({ up })
       await data.take([file.versions], { n: file.n, next: file.next })
       break // what came after it is read again
@@ -129,9 +200,9 @@ function makeWork(id, data, flush, share) {
   /** Follows the files from one to the next. */
   async function pull() {
     for (;;) {
-      const state = await data.state(), file = await drive.read(state.next)
-      if (!file) return
-      check(file)
+      const state = await data.state(), read = await drive.read(state.next)
+      if (!read) return
+      const file = check(read)
       await data.take([file.versions], {
         n: file.n, next: file.next, versions: (state.versions ?? 0) + file.versions.length,
         recheck: [...state.recheck ?? [], ...file.key ? [{ id: state.next, key: file.key }] : []].slice(-20),
@@ -149,7 +220,7 @@ function makeWork(id, data, flush, share) {
       }
       const n = state.n + 1, next = await drive.newName(), key = await drive.newName()
       try {
-        await drive.write({ id: state.next, name: `change ${n}.json`, parents: [state.folder] }, { format: FORMAT, n, next, key, versions })
+        await drive.write({ id: state.next, name: `change ${n}.json`, parents: [state.folder] }, wrap(data.vault, state.folder, 'change', { n, next, key }, { versions }))
       } catch (e) {
         if (e.kind !== 'taken') throw e
         await pull()
@@ -169,7 +240,7 @@ function makeWork(id, data, flush, share) {
       const versions = await data.everything()
       await data.sent({ size: versions.length })
       if (log.checkpointDue(state.n - state.checkpoint, state.versions ?? 0, versions.length)) {
-        await drive.write({ id: await drive.newName(), name: `checkpoint ${state.n}.json`, parents: [state.folder] }, { format: FORMAT, n: state.n, next: state.next, versions })
+        await drive.write({ id: await drive.newName(), name: `checkpoint ${state.n}.json`, parents: [state.folder] }, wrap(data.vault, state.folder, 'checkpoint', { n: state.n, next: state.next }, { versions }))
         await data.sent({ checkpoint: state.n, versions: 0 })
       }
     }
@@ -180,24 +251,104 @@ function makeWork(id, data, flush, share) {
     }
   }
 
+  // ----- Moving to another folder -----
+
+  /** Encrypts the outline with a new vault, or makes it readable if that is
+      null. Until the old folder is closed, the outline stays what it was, and
+      the new folder is only a draft. */
+  async function move(vault) {
+    await round()
+    const from = entry(), was = await drive.about(from.folder), folder = await drive.newName()
+    let next = await drive.newName(), n = 0, copy = null, up = null
+    outlines.change(id, { drafts: [...from.drafts ?? [], folder] })
+    await drive.makeFolder({ id: folder, name: folderName(from.name), appProperties: { ...kindOf(vault, false), bulletproof: 'moving', first: next, ...toWas([from.folder, ...wasIn(was.appProperties)]) } })
+    if (vault) await writeKeys(folder, vault.about)
+    const done = { read: (await data.state()).n, copied: null, checked: null, closed: false, ready: false }
+    const steps = {
+      async Copy() {
+        await flush()
+        up = await push()
+        done.read = (await data.state()).n
+        const versions = await data.everything(), about = { n: n + 1, next: await drive.newName(), key: await drive.newName() }
+        copy = { id: next, versions: JSON.stringify(versions) }
+        await drive.write({ id: next, name: `change ${about.n}.json`, parents: [folder] }, wrap(vault, folder, 'change', about, { versions }))
+        ;({ n, next } = about)
+        done.copied = done.read
+      },
+      async Check() {
+        const file = await drive.read(copy.id)
+        if (!file || JSON.stringify(unwrap(vault, folder, 'change', file).versions) !== copy.versions) throw new DriveError('other', 'The new copy on Google Drive is not the same. Nothing was changed.')
+        done.checked = done.copied
+      },
+      async Close() {
+        const state = await data.state(), about = { n: state.n + 1, next: '', key: '' }
+        try {
+          await drive.write({ id: state.next, name: `change ${about.n}.json`, parents: [state.folder] }, wrap(data.vault, state.folder, 'change', about, { moved: folder }))
+          outlines.change(id, { folder, main: false, old: [...entry().old ?? [], from.folder] })
+        } catch (e) {
+          if (e.kind !== 'taken') throw e
+          try { await pull() } catch (e) { if (e.kind !== 'moved' || entry().folder !== folder) throw e } // the answer got lost
+          if (entry().folder !== folder) {
+            done.read = (await data.state()).n
+            if (done.read === state.n) throw new DriveError('missing', 'A file on Google Drive is missing.')
+            return
+          }
+        }
+        await convert(vault, { on: true, folder, n, next, up, checkpoint: 0, versions: 0 })
+        done.closed = true
+      },
+    }
+    for (let step; !done.closed && (step = nextStep(done));) await steps[step]()
+    looked = 0
+  }
+
+  /** Finishes what `move` began, here or on another device. The files of the old
+      folder are deleted for good. The folder itself goes to the trash, in case
+      the user put something of their own in it. */
+  async function finish({ bulletproof }) {
+    const { folder, old = [], drafts = [] } = entry()
+    if (!old.length && !drafts.length && bulletproof !== 'moving') return
+    let ready = bulletproof !== 'moving'
+    const step = () => nextStep({ read: 0, copied: 0, checked: 0, closed: true, ready })
+    if (step() === 'Announce') { await drive.mark(folder, { bulletproof: data.vault ? 'sealed' : 'more' }); ready = true }
+    for (const was of old) {
+      if (step() !== 'Remove' || was === folder) continue
+      const about = await drive.about(was)
+      if (about && !about.trashed) await drive.trash(was) // first, so that nobody writes to it
+      const todo = about ? await drive.list(`'${was}' in parents`) : []
+      await Promise.all(Array.from({ length: 4 }, async () => { for (let f; (f = todo.pop());) await drive.remove(f.id) }))
+    }
+    for (const draft of drafts) if (draft !== folder) await drive.remove(draft)
+    const now = entry()
+    outlines.change(id, { old: now.old?.filter(f => !old.includes(f)), drafts: now.drafts?.filter(f => !drafts.includes(f)) })
+  }
+
+  /** Reads and writes what is new. */
   async function round() {
+    for (let again = 5; ;) {
+      try { return await once() } catch (e) { if (e.kind !== 'moved' || !--again) throw e }
+      looked = 0
+    }
+  }
+  async function once() {
     if (!token()) throw new DriveError('sign-in', 'The approval by Google has ended.')
     await flush()
-    await enter()
+    const about = await enter()
     const files = Date.now() - looked > DAY ? await look() : []
     await recheck()
     await pull()
     const up = await push()
     share({ state: 'saved', at: Date.now(), message: '', up, waiting: data.own > up })
+    await finish(about)
     await tidy(files)
   }
 
-  return { entry, token, drive, round, lookAgain() { looked = 0 } }
+  return { entry, token, drive, round, move, locks, changeLocks, lookAgain() { looked = 0 } }
 }
 
 /** Keeps the outline of this tab and Google Drive in agreement. `changed()` is
     called when there is something new to show. */
-export function makeSync(data, flush, changed) {
+export function makeSync(data, flush, changed, convert) {
   const id = outlines.mine, KEY = keyOf(id)
   let shared = statusOf(id)
   const share = more => {
@@ -206,7 +357,7 @@ export function makeSync(data, flush, changed) {
     try { localStorage.setItem(KEY, JSON.stringify(shared)) } catch (e) { console.error(e) }
     changed()
   }
-  const work = makeWork(id, data, flush, share), { entry, token, drive } = work
+  const work = makeWork(id, data, flush, share, convert), { entry, token, drive } = work
   const on = () => !!entry().folder
   const others = 'BroadcastChannel' in globalThis ? new BroadcastChannel(KEY) : null
   let leader = false // one tab talks to Google
@@ -219,11 +370,14 @@ export function makeSync(data, flush, changed) {
     if (!on()) return Promise.resolve()
     if (!leader) { others?.postMessage('sync'); return Promise.resolve() }
     if (running) { again = true; return running }
-    running = work.round().catch(e => {
+    return run(work.round())
+  }
+  function run(what) {
+    running = what.catch(e => {
       if (!e.kind) console.error(e)
       if (e.kind === 'missing' || e.kind === 'gone') work.lookAgain() // at the whole folder
       if (e.kind === 'sign-in') tokens.drop(entry().account)
-      share({ state: ['offline', 'sign-in', 'gone'].includes(e.kind) ? e.kind : 'problem', message: e.message || String(e) })
+      share({ state: ['offline', 'sign-in', 'gone', 'locked', 'readable'].includes(e.kind) ? e.kind : 'problem', message: e.message || String(e) })
     }).finally(() => {
       running = null
       if (again) { again = false; soon() }
@@ -278,6 +432,17 @@ export function makeSync(data, flush, changed) {
     })
   })
 
+  /** Does something with nothing else going on, and fails if it does. */
+  async function alone(f) {
+    if (!leader) throw new DriveError('other', 'This outline is open in another tab. Close that one first.')
+    while (running) await running
+    clearTimeout(timer)
+    timer = 0
+    const what = f()
+    run(what).then(sync)
+    await what
+  }
+
   /** Gets a folder for this outline: the one that it had, one that is there
       already if nothing is written here, or a new one. */
   async function link(account) {
@@ -318,6 +483,15 @@ export function makeSync(data, flush, changed) {
       work.lookAgain()
       await sync()
     },
+    /** Whether the outline is encrypted here. */
+    get sealed() { return !!data.vault },
+    /** The locked copies of the key: those that are here, or those of a folder
+        that this browser cannot read yet. */
+    get about() { return data.vault?.about ?? null },
+    locks: () => work.locks(),
+    /** Encrypts the outline, or the reverse, see above. */
+    move: vault => alone(() => work.move(vault)),
+    changeLocks: f => alone(() => work.changeLocks(f)),
     /** Saves an outline whose folder was deleted to a new one. */
     async saveAgain() {
       const folder = await drive.newName(), make = await drive.newName()
@@ -338,6 +512,12 @@ async function quietly(id, f) {
     changes: () => [], quiet: async () => {}, seen: () => false, changed: () => {}, show: now => { items = now },
   }, baseOf(id), { quiet: true })
   try {
+    const about = await journal.locks()
+    if (about) {
+      const key = await keys.find(about.id)
+      if (!key) throw new DriveError('locked', 'This outline is encrypted, and has to be opened first.')
+      journal.use(makeVault(about, key))
+    }
     items = (await journal.open(() => core.fresh().dtor_doc.dtor_items)).items
     const share = more => { if (outlines.find(id)) localStorage.setItem(keyOf(id), JSON.stringify({ ...statusOf(id), ...more })) }
     return await f(makeWork(id, journal.drive, async () => {}, share), () => items)
@@ -349,10 +529,12 @@ const inBackground = (id, f) => navigator.locks
   ? navigator.locks.request(keyOf(id), { ifAvailable: true }, lock => lock ? quietly(id, f) : undefined) : Promise.resolve()
 
 /** What is in an outline, with what is new on Google Drive if there is an
-    approval. Null if this browser never got it and cannot get it now. */
+    approval. Null if this browser never got it and cannot get it now, or if it is
+    encrypted and was not opened. */
 export async function readOutline(id) {
   if (tokens.of(outlines.find(id).account)) await inBackground(id, work => work.round()).catch(e => { if (!e.kind) throw e })
-  const { folder, make } = outlines.find(id), state = await quietly(id, async (_, items) => core.fromItems(items()))
+  const { folder, make } = outlines.find(id), state = await quietly(id, async (_, items) => core.fromItems(items())).catch(e => { if (e.kind !== 'locked') throw e; return null })
+  if (!state) return null
   return folder && !make && !statusOf(id).at && core.isBlank(state) ? null : state
 }
 

@@ -7,9 +7,16 @@
 // the last change that is in them. Entries are added and removed, and never
 // changed. `drive` has an entry about what is on Google Drive, and the undo
 // history of each tab.
+//
+// If the outline is encrypted, entries have a `box` in place of what is in them.
+// Each is tied to its place, so that they cannot be swapped. The change from
+// one to the other gives the database a new version, which closes it in all
+// other tabs, so none of them goes on in the old way.
 import * as log from './log.js'
+import { fromBase64, toBase64 } from './vault.js'
 
 const STATE = 'state'
+const VAULT = 'vault' // what is stored about the encryption, if there is any
 const SESSION = 'bulletproof.steps.name' // names the undo history of this tab
 const MAX = 200 // steps that can be undone
 
@@ -20,9 +27,10 @@ const finished = t => new Promise((yes, no) => {
 })
 const after = n => IDBKeyRange.lowerBound(n, true)
 
-function openDatabase(name) {
-  const r = indexedDB.open(name, 1)
-  r.onupgradeneeded = () => {
+function openDatabase(name, version) {
+  const r = indexedDB.open(name, version)
+  r.onupgradeneeded = e => {
+    if (e.oldVersion) return
     r.result.createObjectStore('changes', { keyPath: 'n' })
     r.result.createObjectStore('checkpoints', { keyPath: 'n' })
     r.result.createObjectStore('drive')
@@ -42,7 +50,8 @@ function newTab() {
     gives the new number of an item. `quiet()` waits until that disturbs
     nothing. `seen(plain, find)` is asked whether a change by another tab only
     notes the time, and takes it over if so. `changed()` is called when there
-    are new entries. `name` is that of the database, and what the names of the
+    are new entries. `closed()` is called when another tab changed the
+    encryption, and the page has to be loaded again. `name` is that of the database, and what the names of the
     rest start with. With `quiet` nobody sees the outline, and there is no undo. */
 export function makeJournal(page, name, { quiet = false } = {}) {
   const TAIL = `${name}.tail.`
@@ -59,6 +68,27 @@ export function makeJournal(page, name, { quiet = false } = {}) {
   let changes = 0, versions = 0, size = 0 // since the last checkpoint, and in all
   let queue = Promise.resolve()
   let others = null
+  let vault = null // the open vault, see vault.js, or null if nothing is encrypted
+
+  const placeOf = (...what) => [name, ...what].join(' ')
+  /** What is stored for some versions. `kind` is 'change' or 'checkpoint'. */
+  const pack = (kind, { versions, ...c }) => vault ? { ...c, box: vault.seal(placeOf(kind, c.n), versions) } : { ...c, versions }
+  /** Entries as they were before that. What cannot be read has no versions. */
+  const unpack = (kind, list) => list.map(e => {
+    if (!vault) return e
+    const { box, ...c } = e
+    try { return { ...c, versions: vault.open(placeOf(kind, c.n), box) } } catch (x) { console.error(x); return { ...e, versions: null } }
+  })
+  const changesIn = async (all, range) => unpack('change', await result(all.getAll(range)))
+  const checkpointsIn = async (points, range) => unpack('checkpoint', await result(points.getAll(range)))
+  /** The same for texts in the storage that needs no waiting. */
+  const packText = (what, value) => JSON.stringify(vault ? { box: toBase64(vault.seal(placeOf(what), value)) } : value)
+  function unpackText(what, text) {
+    const value = JSON.parse(text)
+    if (!value?.box) return value
+    if (!vault) throw new Error('This is encrypted')
+    return vault.open(placeOf(what), fromBase64(value.box))
+  }
 
   /** One thing at a time. */
   const inTurn = f => { const r = queue.then(f); queue = r.catch(() => {}); return r }
@@ -76,9 +106,9 @@ export function makeJournal(page, name, { quiet = false } = {}) {
 
   /** The changes after `head`, with the checkpoints if some of them are gone. */
   async function news(all, points) {
-    const list = await result(all.getAll(after(head)))
+    const list = await changesIn(all, after(head))
     if (list.length ? log.follows(head, list[0].n) : await lastKey(points) <= head) return list
-    return [...await result(points.getAll(after(head))), ...list]
+    return [...await checkpointsIn(points, after(head)), ...list]
   }
 
   const count = list => { for (const c of list) { changes++; versions += c.versions.length } }
@@ -148,7 +178,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     .map(n => ({ n, edits: log.writeStep(steps[n - number]) }))
   /** Stores the steps that are new, in the same transaction as the change. */
   function keepSteps(drive, list) {
-    for (const s of list) drive.put(s.edits, ['undo', session, s.n])
+    for (const s of list) drive.put(vault ? { box: vault.seal(placeOf('undo', session, s.n), s.edits) } : s.edits, ['undo', session, s.n])
     drive.put({ number, at, length: steps.length, time: Date.now() }, ['undo', session])
     drive.delete(IDBKeyRange.bound(['undo', session, -1], ['undo', session, number], false, true))
   }
@@ -159,7 +189,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     let late = null
     try {
       session = sessionStorage.getItem(SESSION)
-      late = JSON.parse(sessionStorage.getItem(STEPS))
+      late = unpackText('steps', sessionStorage.getItem(STEPS))
       sessionStorage.removeItem(STEPS)
       if (!session) sessionStorage.setItem(SESSION, session = String(tab))
     } catch { session ??= String(tab) }
@@ -171,7 +201,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
       }
       const mine = IDBKeyRange.bound(['undo', session, 0], ['undo', session, []])
       const keys = await result(drive.getAllKeys(mine)), values = await result(drive.getAll(mine))
-      return [await result(drive.get(['undo', session])), new Map(keys.map((k, i) => [k[2], values[i]]))]
+      return [await result(drive.get(['undo', session])), new Map(keys.map((k, i) => [k[2], vault ? vault.open(placeOf('undo', session, k[2]), values[i].box) : values[i]]))]
     })
     const last = late?.head ?? head
     if (!last) return
@@ -225,7 +255,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
         list = await inOne(async (all, points, drive) => {
           const list = change ? await news(all, points) : []
           if (list.length) return list
-          if (change) all.add({ n: head + 1, versions: plain })
+          if (change) all.add(pack('change', { n: head + 1, versions: plain }))
           keepSteps(drive, fresh)
           return list
         })
@@ -265,7 +295,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     await inOne(async (all, points, drive) => {
       const last = await lastKey(points), onDrive = await result(drive.get(STATE))
       if (last >= n) return
-      points.add({ n, versions: whole })
+      points.add(pack('checkpoint', { n, versions: whole }))
       const old = log.purgeUpTo(last, n)
       points.delete(IDBKeyRange.upperBound(old, true))
       // What is not on Google Drive yet stays, to tell it from what is.
@@ -285,13 +315,13 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     for (const key of keys) {
       try {
         const text = localStorage.getItem(key)
-        if (text) found.push([key, text, JSON.parse(text).filter(v => log.read(v)?.length)])
+        if (text) found.push([key, text, unpackText('tail', text).filter(v => log.read(v)?.length)])
       } catch (e) { console.error(e) }
     }
     if (!found.length) return
     await inOne(async (all, points) => {
       let n = Math.max(await lastKey(all), await lastKey(points))
-      for (const [, , list] of found) for (const versions of list) all.add({ n: ++n, versions })
+      for (const [, , list] of found) for (const versions of list) all.add(pack('change', { n: ++n, versions }))
     })
     for (const [key, text] of found) if (localStorage.getItem(key) === text) localStorage.removeItem(key)
     others?.postMessage(0)
@@ -301,19 +331,51 @@ export function makeJournal(page, name, { quiet = false } = {}) {
 
   /** Everything that is stored, as one change. */
   async function everything(all, points) {
-    const list = await result(points.getAll()), from = list.findLast(p => log.read(p.versions))
-    return readAll([...from ? [from] : [], ...await result(all.getAll(after(from?.n ?? 0)))])
+    const list = await checkpointsIn(points), from = list.findLast(p => log.read(p.versions))
+    return readAll([...from ? [from] : [], ...await changesIn(all, after(from?.n ?? 0))])
   }
   /** What is not on Google Drive yet. If that is not known, it is everything. */
   async function unsent(all, points, state) {
     const upTo = Math.max(await lastKey(all), await lastKey(points)), up = state?.up ?? null
-    const list = up === null ? [] : await result(all.getAll(after(up)))
+    const list = up === null ? [] : await changesIn(all, after(up))
     const known = up !== null && (list.length ? log.follows(up, list[0].n) : upTo <= up)
     return { upTo, known, change: known ? readAll(list.filter(c => !c.drive)) : await everything(all, points) }
   }
   const isBlank = v => !v.text && !v.note && !v.meta && !v.done
 
   const drive = {
+    /** The open vault, or null. */
+    get vault() { return vault },
+    /** Stores a newer list of the locked copies of the key. */
+    setLocks: about => inOne((all, points, drive) => { drive.put(about, VAULT) }).then(() => { vault = { ...vault, about } }),
+    /** Encrypts everything here with another vault, or stores it readable if
+        that is null. It counts as a whole or not at all. `state` is what is
+        known about Google Drive then. */
+    convert: (next, state) => inTurn(async () => {
+      while (await store()) { /* until nothing is left */ }
+      // Changes that are not on Google Drive yet stay, to tell them from what is.
+      const [n, whole, left] = await inOne(async (all, points) => [
+        Math.max(await lastKey(all), await lastKey(points)), log.write(await everything(all, points)),
+        await changesIn(all, after(state?.up ?? Number.MAX_SAFE_INTEGER)),
+      ], 'readonly')
+      const version = db.version + 1, was = vault
+      db.close()
+      try {
+        db = watch(await openDatabase(name, version))
+        vault = next
+        await inOne(async (all, points, drive) => {
+          for (const s of [all, points, drive]) s.clear()
+          points.add(pack('checkpoint', { n, versions: whole }))
+          for (const c of left) if (c.versions) all.add(pack('change', c))
+          if (state) drive.put(state, STATE)
+          if (next) drive.put(next.about, VAULT)
+          // The undo history of other tabs is not kept.
+          if (steps.length) keepSteps(drive, plainSteps(steps.map((_, i) => number + i)))
+        })
+      } catch (e) { vault = was; throw e }
+      head = Math.max(head, n)
+      changes = versions = 0
+    }),
     /** `on`: whether to save there. `folder`: its folder. `n`: the last change
         that was read from there or written there, and `next` the name of the
         file with the one after it. `up`: the last change here that is there. */
@@ -348,7 +410,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
         const was = await result(drive.get(STATE)), mine = await unsent(all, points, was)
         let n = mine.upTo
         const next = { ...was, ...state }
-        const add = c => { if (c.versions.length) all.add({ n: ++n, ...c }) }
+        const add = c => { if (c.versions.length) all.add(pack('change', { n: ++n, ...c })) }
         add({ versions, drive: true })
         if (mine.known) {
           // Versions that are there already are this device's own.
@@ -372,14 +434,25 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     },
   }
 
+  /** Lets go of the database when another tab needs that. */
+  function watch(db) {
+    db.onversionchange = e => { db.close(); if (e.newVersion) page.closed?.() }
+    return db
+  }
+
   return {
     drive,
     close() { others?.close(); db?.close() },
+    /** What is stored about the encryption, or null. This comes before `open`. */
+    async locks() {
+      db = watch(await openDatabase(name))
+      return await inOne((all, points, drive) => result(drive.get(VAULT)), 'readonly') ?? null
+    },
+    /** Reads and writes with this vault from now on. */
+    use(open) { vault = open },
     /** Reads the outline, or stores the items of `first()` if there is none.
         `bad` are the entries that could not be read, if any. */
     async open(first) {
-      db = await openDatabase(name)
-      db.onversionchange = () => db.close()
       if ('BroadcastChannel' in globalThis) others = new BroadcastChannel(name)
       const none = async (all, points) => !await lastKey(all) && !await lastKey(points)
       let created = false
@@ -387,13 +460,13 @@ export function makeJournal(page, name, { quiet = false } = {}) {
         const versions = log.write(log.save(stored, first()).change)
         created = await inOne(async (all, points) => {
           if (!await none(all, points)) return false // another tab was faster
-          points.add({ n: 1, versions })
+          points.add(pack('checkpoint', { n: 1, versions }))
           return true
         })
       }
       await recover(tails())
 
-      const [points, list] = await inOne(async (all, points) => [await result(points.getAll()), await result(all.getAll())], 'readonly')
+      const [points, list] = await inOne(async (all, points) => [await checkpointsIn(points), await changesIn(all)], 'readonly')
       // The newest checkpoint that can be read, and what came after it.
       own = lastOwn(list)
       const parts = [], bad = []
@@ -431,7 +504,7 @@ export function makeJournal(page, name, { quiet = false } = {}) {
     repair: bad => inTurn(() => inOne(async (all, points) => {
       if (Math.max(await lastKey(all), await lastKey(points)) !== head) return // next time
       for (const b of bad) { points.delete(b.n); if (b.n < head) all.delete(b.n) }
-      points.put({ n: head, versions: log.write(log.everything(stored)) })
+      points.put(pack('checkpoint', { n: head, versions: log.write(log.everything(stored)) }))
     })),
 
     /** Stores what changed since the last time. True if there was something. */
@@ -452,11 +525,11 @@ export function makeJournal(page, name, { quiet = false } = {}) {
       note()
       try {
         const head = { number, at, length: steps.length }
-        if (turns !== kept) sessionStorage.setItem(STEPS, JSON.stringify({ head, steps: plainSteps([...flyingSteps, ...touched]) }))
+        if (turns !== kept) sessionStorage.setItem(STEPS, packText('steps', { head, steps: plainSteps([...flyingSteps, ...touched]) }))
       } catch (e) { console.error(e) } // it is only for undo
       const list = [flying, out].filter(Boolean).map(log.write)
       if (!list.length) return () => {}
-      const text = JSON.stringify(list)
+      const text = packText('tail', list)
       localStorage.setItem(TAIL + tab, text)
       return () => { if (localStorage.getItem(TAIL + tab) === text) localStorage.removeItem(TAIL + tab) }
     },

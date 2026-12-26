@@ -8,6 +8,8 @@ import { findOutlines, makeSync, newOutline, statusOf, trashOutline } from './sy
 import { accounts, clearBrowser, collect, foldersIn, trashAll, zip } from './clear.js'
 import { forget, outlines } from './outlines.js'
 import { getAccess, tokens } from './google.js'
+import { askKey, makeLocking } from './lock.js'
+import { keys as openKeys } from './vault.js'
 import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
@@ -24,7 +26,7 @@ const { version } = releases[0]
 
 // ----- State -----
 
-let state = await store.open()
+let state = await store.open(askKey)
 /** What the browser's history has for each step: where it was, in which outline. */
 const spot = zoom => ({ zoom, outline: outlines.mine })
 store.begin(() => state)
@@ -986,6 +988,7 @@ $('more').onclick = () => {
     ...on ? [{ label: 'Restore from backup…', act: () => $('file').click() }] : [],
     el('label', {}, 'Offer a backup', every),
     { label: on ? 'Google Drive…' : 'Connect Google Drive', act: on ? showDrive : connectDrive },
+    ...on ? locking.menu() : [],
     { label: 'Clear all data…', act: startClear },
     '-',
     ...on ? [{ label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
@@ -1046,6 +1049,10 @@ function saveFile(name, data) {
 
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') }
 function download() {
+  if (!drive.sealed) return saveBackup()
+  ask('This backup is not encrypted', el('p', { textContent: 'Anyone who gets the file can read it. Keep it in a safe place.' }), [['Cancel'], ['Download', saveBackup, true]])
+}
+function saveBackup() {
   saveFile(`bulletproof-${today()}.opml`, core.save(state))
   store.backedUp()
   offerBackup()
@@ -1078,7 +1085,21 @@ function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 
 // ----- Google Drive -----
 
-const drive = makeSync(store.drive, () => store.flush(), showDriveState)
+const drive = makeSync(store.drive, () => store.flush(), showDriveState, (vault, state) => store.convert(vault, state))
+const locking = makeLocking({
+  ask, download: saveBackup, convert: (vault, state) => store.convert(vault, state),
+  /** Closes the outline, in all tabs. */
+  async lock() {
+    syncCursor()
+    await leave()
+    if (!store.safe) return failed(new Error('The browser could not store your last changes. Download the outline before you lock it.'))
+    openKeys.lock()
+    location.reload()
+  },
+}, drive)
+openKeys.onLock = () => { if (drive.sealed) leave().finally(() => location.reload()) }
+// Another tab changed the encryption, and this one cannot go on.
+store.onClosed = () => location.reload()
 store.onStored = drive.soon
 
 const blank = () => core.isBlank(state)
@@ -1099,6 +1120,7 @@ function showMark() {
   const problem = {
     'sign-in': 'Google Drive needs your approval again.', offline: 'Google Drive cannot be reached.',
     problem: `Google Drive: ${message}`, gone: 'The folder of this outline was deleted from Google Drive.',
+    locked: message, readable: message,
   }[state]
   button.dataset.mark = waits ? 'dots' : { saved: 'check', offline: 'away', busy: '' }[state] ?? (problem ? 'alert' : '')
   button.title = problem ? `${problem} ${waits ? 'New changes are saved in this browser, and wait to be saved there.' : 'There are no new changes in this browser.'}`
@@ -1120,14 +1142,17 @@ function showDriveState() {
   button.hidden = !on
   showGate(!on)
   if (!on) return
-  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved', gone: 'Deleted' }[state] ?? ''
+  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved', gone: 'Deleted', locked: 'Locked', readable: 'Not saved' }[state] ?? ''
   $('drivetext').textContent = text
-  button.classList.toggle('warn', ['sign-in', 'problem', 'gone'].includes(state))
+  button.classList.toggle('warn', ['sign-in', 'problem', 'gone', 'locked', 'readable'].includes(state))
   showMark()
   if (state === 'gone') {
     notice('gone', `The folder of “${outlines.current.name}” was deleted from Google Drive. What is here is the copy in this browser, and changes are not saved to Google Drive.`,
       [['Save it to Google Drive again', () => drive.saveAgain().catch(failed)], ['Download it', () => { download(); showDriveState() }], ['Delete it here too', deleteHere]])
   } else clearNotice('gone')
+  if (state === 'locked') notice('locked', 'This outline is encrypted on Google Drive. Unlock it to go on saving there.', [['Unlock', () => locking.unlock().catch(failed)]])
+  else if (state === 'readable') notice('locked', 'Encryption was turned off for this outline on Google Drive. Until you agree, changes are only saved in this browser.', [['Look at this', locking.acceptReadable]])
+  else clearNotice('locked')
   if (state === 'sign-in' && !at && !outlines.current.make && blank()) {
     notice('empty', 'This outline has not been read from Google Drive yet.', [['Reconnect', connectDrive]])
   } else clearNotice('empty')
@@ -1301,7 +1326,7 @@ async function downloadAll() {
   if (!missing.length) return true
   const list = [...new Set(missing.map(e => e.account))].filter(a => !tokens.of(a))
   if (list.length) withAccess(list, `${quoted(missing)} ${missing.length > 1 ? 'are' : 'is'} not in this browser yet, so the download is not complete.`, downloadAll)
-  else failed(Object.assign(new Error(`${quoted(missing)} could not be read from Google Drive, so the download is not complete.`), { kind: 'other' }))
+  else failed(Object.assign(new Error(`${quoted(missing)} could not be read, so the download is not complete.`), { kind: 'other' }))
   return false
 }
 
@@ -1368,7 +1393,7 @@ if (store.failed) store.onFail(true)
 // Another tab changed the outline, and the items have new numbers. `again`
 // gives the new number of an item, which is how the page and the cursor find
 // their place.
-store.busy = () => $('dialog').open || !$('menu').hidden || suggest.open || composing || !!press
+store.busy = () => ($('dialog').open && !locking.working) || !$('menu').hidden || suggest.open || composing || !!press
 store.onOther = (other, again) => {
   const focused = document.activeElement?.closest('#outline, #title')
   if (focused) syncCursor()

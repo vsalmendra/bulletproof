@@ -58,7 +58,15 @@ export function makeDrive() {
           }
           const id = /\/files\/([^/]+)$/.exec(path)?.[1]
           if (id && !has(id)) { drive.reads++; return fail(404) }
-          if (id && q.method() === 'PATCH') { Object.assign(files.get(id), q.postDataJSON()); return answer({ id }) }
+          if (id && q.method() === 'PATCH') {
+            const f = files.get(id), { appProperties, ...more } = q.postDataJSON()
+            Object.assign(f, more, appProperties ? { appProperties: { ...f.appProperties, ...appProperties } } : {})
+            return answer({ id })
+          }
+          if (id && q.method() === 'DELETE') {
+            for (const f of [...files.values()]) if (f.id === id || f.parents?.[0] === id) files.delete(f.id)
+            return route.fulfill({ status: 204, headers: cors })
+          }
           if (id && !url.searchParams.has('alt')) {
             const { name, appProperties, ...f } = files.get(id)
             return answer({ name, appProperties, trashed: gone(f) })
@@ -67,7 +75,7 @@ export function makeDrive() {
           if (q.method() === 'POST') return make(q.postDataJSON())
           const query = url.searchParams.get('q'), parent = /^'(\w+)' in parents/.exec(query)?.[1]
           const kinds = Array.from(query.matchAll(/value='(\w+)'/g), m => m[1])
-          return answer({ files: [...files.values()].filter(f => !gone(f) && f.owner === account
+          return answer({ files: [...files.values()].filter(f => (!gone(f) || !query.includes('trashed=false')) && f.owner === account
             && (parent ? f.parents?.[0] === parent : f.mimeType.endsWith('folder') && kinds.includes(f.appProperties?.bulletproof)))
             .map(({ content, owner, ...f }) => f).sort((a, b) => a.createdTime < b.createdTime ? -1 : 1) })
         }
