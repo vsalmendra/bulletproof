@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.4.2 (2026-12-26)
+
+- Behind the scenes: preparations for outlines that are encrypted with a password. You cannot turn this on yet.
+- Nothing changes for your outlines.
+
 ## 0.4.1 (2026-12-25)
 
 - The page about the app and the privacy policy now say clearly that Bulletproof comes without any guarantee, so keep backups of what matters to you.

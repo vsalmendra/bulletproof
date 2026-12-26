@@ -12,7 +12,8 @@ const FOLDER = 'application/vnd.google-apps.folder'
 const TOKENS = 'bulletproof.tokens'
 
 /** `kind`: 'sign-in', 'offline', 'full', 'taken', 'missing', 'gone' (the folder
-    of the outline), 'account' (the wrong one) or 'other'. */
+    of the outline), 'account' (the wrong one), 'locked' (the key is missing),
+    'readable' (the folder is, and the copy here is encrypted) or 'other'. */
 export class DriveError extends Error {
   constructor(kind, message) { super(message); this.kind = kind }
 }
@@ -71,6 +72,12 @@ export async function getAccess(hint) {
   return account
 }
 
+// Google allows 30 properties of 124 bytes, so each folder gets one of its own.
+const WAS = 20
+/** The folders that an outline was in, the last one first. */
+export const wasIn = p => Array.from({ length: WAS }, (_, i) => p[`was${i}`]).filter(Boolean)
+export const toWas = list => Object.fromEntries(list.slice(0, WAS).map((id, i) => [`was${i}`, id]))
+
 /** Files on Google Drive. `token()` gives the token, or null if it has ended. */
 export function makeDrive(token) {
   async function call(url, options = {}) {
@@ -125,11 +132,12 @@ export function makeDrive(token) {
       }
     },
     /** The folders of all outlines, the oldest first. Older versions of the page
-        only know the one that is called 'outline'. */
+        only know the one that is called 'outline', or do not know those that are
+        'sealed'. `was` has the folders that an outline was in before. */
     async folders() {
       const has = value => `appProperties has { key='bulletproof' and value='${value}' }`
-      return (await this.list(`mimeType='${FOLDER}' and trashed=false and (${has('outline')} or ${has('more')})`))
-        .map(f => ({ id: f.id, name: f.name, main: f.appProperties.bulletproof === 'outline' }))
+      return (await this.list(`mimeType='${FOLDER}' and trashed=false and (${has('outline')} or ${has('more')} or ${has('sealed')})`))
+        .map(({ id, name, appProperties: p }) => ({ id, name, main: p.bulletproof === 'outline', was: wasIn(p) }))
     },
     /** The name and properties of a file, or null if there is none. */
     async about(id) {
@@ -139,6 +147,8 @@ export function makeDrive(token) {
       }
     },
     rename: (id, name) => call(`${API}/files/${encodeURIComponent(id)}?fields=id`, send('PATCH', { name })),
+    /** Adds properties, or changes them. */
+    mark: (id, appProperties) => call(`${API}/files/${encodeURIComponent(id)}?fields=id`, send('PATCH', { appProperties })),
     makeFolder: meta => json(`${API}/files?fields=id`, send('POST', { ...meta, mimeType: FOLDER })),
     /** Writes a new file. Fails with 'taken' if there is one with this id. */
     async write(meta, content) {
@@ -153,5 +163,9 @@ export function makeDrive(token) {
       await call(`${UPLOAD}?uploadType=multipart&fields=id`, { method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${edge}` }, body })
     },
     trash: id => call(`${API}/files/${encodeURIComponent(id)}?fields=id`, send('PATCH', { trashed: true })),
+    /** Deletes a file for good. */
+    async remove(id) {
+      try { await call(`${API}/files/${encodeURIComponent(id)}`, { method: 'DELETE' }) } catch (e) { if (e.kind !== 'missing') throw e }
+    },
   }
 }

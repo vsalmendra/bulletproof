@@ -126,6 +126,62 @@ module Outlines {
     }
   }
 
+  // The outline of a folder is in another one now, because it was encrypted, or
+  // the reverse.
+  datatype Move = Move(from: string, to: string)
+
+  // The folders that no outline has left. One that was left can still be there
+  // for a while, and is not another outline.
+  method Current(fs: seq<Folder>, left: seq<string>) returns (r: seq<Folder>)
+    ensures forall f :: f in r <==> f in fs && f.id !in left
+  {
+    r := [];
+    for i := 0 to |fs|
+      invariant forall f :: f in r <==> f in fs[..i] && f.id !in left
+    {
+      if fs[i].id !in left { r := r + [fs[i]]; }
+    }
+    assert fs[..|fs|] == fs;
+  }
+
+  ghost predicate Followed(e: Entry, x: Entry, account: string, ms: seq<Move>)
+  {
+    x == e || (e.At(account, e.folder) && x.folder != "" && Move(e.folder, x.folder) in ms && x == e.(folder := x.folder, main := false))
+  }
+
+  // The list after the outlines that moved were followed. Each stays the same
+  // outline, with the same storage in this browser.
+  method Follow(es: seq<Entry>, account: string, ms: seq<Move>) returns (r: seq<Entry>)
+    requires Apart(es)
+    ensures Apart(r) && |r| == |es|
+    ensures forall i :: 0 <= i < |es| ==> Followed(es[i], r[i], account, ms)
+  {
+    r := es;
+    for i := 0 to |es|
+      invariant Apart(r) && |r| == |es|
+      invariant forall k :: 0 <= k < i ==> Followed(es[k], r[k], account, ms)
+      invariant forall k :: i <= k < |es| ==> r[k] == es[k]
+    {
+      for j := 0 to |ms|
+        invariant Apart(r) && |r| == |es|
+        invariant forall k :: 0 <= k <= i ==> Followed(es[k], r[k], account, ms)
+        invariant forall k :: i < k < |es| ==> r[k] == es[k]
+      {
+        var m := ms[j];
+        if m.to == "" || !es[i].At(account, m.from) { continue; }
+        var held := IsHeld(r, account, m.to);
+        if held { continue; }
+        assert m in ms && m == Move(es[i].folder, m.to);
+        var x := es[i].(folder := m.to, main := false);
+        forall k | 0 <= k < |r| && k != i ensures !Clash(r[k], x) && !Clash(x, r[k]) {
+          assert r[k] in r;
+          assert r[k].id != r[i].id by { if k < i { assert !Clash(r[k], r[i]); } else { assert !Clash(r[i], r[k]); } }
+        }
+        r := r[i := x];
+      }
+    }
+  }
+
   datatype Choice = Existing(folder: Folder) | New(main: bool)
 
   // The folder for an outline that has none, when it is connected to an

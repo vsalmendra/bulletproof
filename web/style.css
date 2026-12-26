@@ -112,6 +112,15 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 body.gated #outline, body.gated #title { opacity: .6; }
 body.gated #add, body.gated #touchbar, body.gated.blank #outline { display: none; }
 
+/* An encrypted outline before it is open */
+body.locked > :not(main):not(dialog), body.locked main > :not(#gate) { display: none !important; }
+#gate form { max-width: 360px; }
+#gate .field { display: grid; gap: 4px; margin: 0 0 14px; }
+#gate .field span { color: var(--soft); font-size: 14px; }
+#gate .field input { padding: 9px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: inherit; font: inherit; }
+#gate .warning { padding: 9px 12px; border-radius: 7px; background: var(--warn); }
+#gate .links button { color: var(--accent); }
+
 /* Menus and dialogs */
 #menu { position: fixed; z-index: 10; min-width: 230px; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; padding: 5px; background: var(--paper); border-radius: 10px; box-shadow: var(--shadow); font-size: 14px; }
 #menu button, #menu a { display: flex; justify-content: space-between; gap: 20px; width: 100%; padding: 5px 10px; border-radius: 6px; text-align: left; color: inherit; text-decoration: none; }
@@ -143,6 +152,8 @@ dialog .option { display: flex; align-items: baseline; gap: 10px; margin: 0 0 12
 dialog .option strong { display: block; }
 dialog .option span span { color: var(--soft); font-size: 14px; }
 dialog .warning { padding: 9px 12px; border-radius: 7px; background: var(--warn); }
+dialog .meter { display: flex; align-items: center; gap: 10px; min-height: 22px; font-size: 14px; color: var(--soft); }
+dialog .code { padding: 12px; border-radius: 7px; background: var(--wash); font: 600 17px/1.6 ui-monospace, monospace; text-align: center; user-select: all; }
 dialog dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 20px; margin: 0; font-size: 14px; }
 dialog dt { color: var(--soft); }
 dialog dd { margin: 0; text-align: right; }

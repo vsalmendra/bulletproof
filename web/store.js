@@ -5,6 +5,7 @@ import * as core from './core.js'
 import { makeJournal } from './journal.js'
 import { command as cmd } from './core.js'
 import { outlines, baseOf } from './outlines.js'
+import { keys, makeVault, toBase64 } from './vault.js'
 
 const BASE = baseOf(outlines.mine)
 const OUTLINE = `${BASE}.outline` // from older versions, which had all of it in one text
@@ -91,6 +92,7 @@ const journal = makeJournal({
   },
   seen,
   changed: () => store.onStored(),
+  closed: () => store.onClosed(),
 }, BASE)
 
 function report(e) {
@@ -113,6 +115,8 @@ export const store = {
   onSeen: () => {},
   /** There is something new in the database. */
   onStored: () => {},
+  /** Another tab changed the encryption. */
+  onClosed: () => {},
   /** What the log knows about Google Drive. */
   drive: journal.drive,
   onLate: () => {},
@@ -125,10 +129,17 @@ export const store = {
     opened = null
   },
 
-  /** The saved state, or a new one. */
-  async open() {
+  /** The saved state, or a new one. If it is encrypted, `unlock(about)` gives
+      the key. */
+  async open(unlock) {
     let state
     try {
+      const about = await journal.locks()
+      if (about) {
+        const key = await keys.find(about.id) ?? await unlock(about)
+        keys.hold(about.id, key)
+        journal.use(makeVault(about, key))
+      }
       const { items, bad, created } = await journal.open(() => this.older().dtor_doc.dtor_items)
       state = core.fromItems(items)
       opened = items
@@ -136,7 +147,7 @@ export const store = {
       outlines.begin(await journal.drive.state())
       if (bad.length) {
         // A page with a part of the outline is better than none.
-        this.damaged = JSON.stringify(bad)
+        this.damaged = JSON.stringify(bad, (_, v) => v instanceof Uint8Array ? toBase64(v) : v)
         localStorage.setItem(DAMAGED, this.damaged)
         await journal.repair(bad)
       }
@@ -254,6 +265,13 @@ export const store = {
     await this.flush()
     Object.assign(this.backup, { last: Date.now(), since: Date.now(), changed: false })
     this.saveBackup()
+  },
+  /** Encrypts what is in this browser, or the reverse, see journal.js. */
+  async convert(vault, state) {
+    if (vault) keys.hold(vault.id, vault.key)
+    await journal.drive.convert(vault, state)
+    // Copies in readable form from older versions, and of damaged data.
+    if (vault) for (const key of [OUTLINE, MOVED, DAMAGED]) localStorage.removeItem(key)
   },
   decline() { this.backup.declined = Date.now(); this.saveBackup() },
   setEvery(ms) { this.backup.every = ms; this.saveBackup() },
