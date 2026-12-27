@@ -24,7 +24,7 @@ test.beforeEach(async ({ page }) => {
 async function track(page, minutes) {
   await button(page, 'Track time').click()
   await page.clock.runFor(minutes * 60000)
-  await button(page, 'Pause').click()
+  await button(page, 'Stop').click()
 }
 async function unfold(page, text) {
   await row(page, text).hover()

@@ -21,7 +21,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
 
 - A calendar that collects every item with a date. See below.
-- Track time on projects, and work through timed tasks. See below.
+- Track time on projects, count down a session, and time tasks. See below.
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
@@ -59,16 +59,18 @@ The items that the app itself adds (Calendar, Time tracking, Sessions and Time e
 
 ## Time tracking
 
-The clock in the bar opens a side pane. A project is an item at the top level, and time is tracked for the project of the page that is open.
+The clock in the bar opens a side pane with three timers, one below the other: time tracking, a session and a task. Each can run without the others, and starting one starts nothing else. Stopping one also stops those below it, and never those above it: stopping time tracking ends the session and stops the task, and ending a session stops the task.
+
+A project is an item at the top level, and time is tracked for the project of the page that is open. Changing to another project leaves the other timers alone.
 
 - **Entries.** Every tracked interval becomes an item under "Time tracking → Time entries", such as `2026-12-15 12:00 – 13:30 Garden`. The text is what counts: correct it, delete it, or type a new line, and the reports follow. Reports show the time for each project today, this week, last month and so on. Weeks start on Monday.
-- **When tracking began.** Forgot to start it? Click "Since 12:00" in the pane to move the start of what is being tracked, also to an earlier day. It cannot be in the future or after the start of the open session. If it overlaps an earlier entry, the pane says so and offers to begin where that one ended. Changing the text of the running entry does the same.
-- **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps. A task is meant to take 10 minutes. Click its time, or choose "Edit time…" in its menu, to allot it another time or to correct the time spent on it. These changes are not part of the undo history.
-- **Sessions.** While its project is tracked, a list can have a session with a countdown. Its time goes to the first open task, or to the one chosen with ▶. Pausing ends the session. Each session is an item under "Time tracking → Sessions".
+- **When tracking began.** Forgot to start it? Click "Since 12:00" in the pane to move the start of what is being tracked, also to an earlier day. It cannot be in the future. If it overlaps an earlier entry, the pane says so and offers to begin where that one ended. Changing the text of the running entry does the same.
+- **Sessions.** A session is a countdown. At zero it beeps, goes on below zero and beeps every 5 minutes until it is ended. Each session is an item under "Time tracking → Sessions". A timed task that is completed while a session is open shows that session, and the session counts it.
+- **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps. "Start task" times the first open task, and the triangle of a row (▶) times that one. When it is completed, the next one follows, and after the last one the timer stops. A task is meant to take 10 minutes. Click its time, or choose "Edit time…" in its menu, to allot it another time or to correct the time spent on it. These changes are not part of the undo history.
 
-Tracking goes on when the page is closed. A session goes on if the page is back within a minute, and otherwise ends when the page was last open. The same happens when the computer sleeps for more than 5 minutes.
+Tracking goes on when the page is closed. A session and the time on a task go on if the page is back within a minute, and otherwise end when the page was last open. The same happens when the computer sleeps for more than 5 minutes.
 
-The timer has no state of its own. What is being timed is in the items themselves: the running entry and the open session store when they began, and the time that is shown follows from the clock. So an item changes when timing starts, stops or moves to another task, and not every second. The one exception is a note of when the page was last open (`own-seen` on the running entry), which is written once a minute.
+The timer has no state of its own. What is being timed is in the items themselves: the running entry, the open session and the list whose task is timed store when they began, and the time that is shown follows from the clock. So an item changes when timing starts, stops or moves to another task, and not every second. The one exception is a note of when the page was last open (`own-seen`, and `own-timing-seen` on a list), which is written once a minute.
 
 Counting time is not part of the undo history, and undoing an edit never changes counted time. Copies of an item start without time. Times are those of the clock on the wall, so an interval across a change to or from summer time is off by an hour.
 
@@ -137,7 +139,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Dates.dfy` | Dates and times | A date or number that is written can be read back |
 | `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children, and becomes what it is set to by hand |
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
-| `Timer.dfy` | Tracking, sessions and what the pane shows | No command can make the outline invalid. Undo keeps the counted time |
+| `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
 | `Outlines.dfy` | Which folder and account an outline belongs to | No two outlines share a folder. Connecting an account never drops or changes an outline that is in the list, and never puts two outlines together |

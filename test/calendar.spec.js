@@ -41,7 +41,7 @@ test('sessions and entries land in the calendar', async ({ page }) => {
   await pane.getByRole('button', { name: 'Track time' }).click()
   await pane.getByRole('button', { name: 'Start session' }).click()
   await page.clock.runFor(60000)
-  await pane.getByRole('button', { name: 'Pause and end session' }).click()
+  await pane.getByRole('button', { name: 'Stop all' }).click()
   await page.locator('#days').click()
   await expect(pane).toBeHidden()
   await expect(calendar(page).locator('.found')).toHaveText([/^Dig the beds/, /^2026-12-15T12:00Time tracking › Sessions/, /^2026-12-15 12:00 – 12:01 Garden/])

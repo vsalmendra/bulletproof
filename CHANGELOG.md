@@ -2,6 +2,12 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.5.0 (2026-12-27)
+
+- Time tracking, sessions and tasks are three separate timers now, one below the other. Start only the ones you need. Stopping one also stops those below it.
+- A session is a simple countdown that works anywhere, and the triangle next to a task starts its time.
+- Your sessions and tracked times stay as they are. The length of a session is now one setting for the whole outline.
+
 ## 0.4.2 (2026-12-26)
 
 - Behind the scenes: preparations for outlines that are encrypted with a password. You cannot turn this on yet.
