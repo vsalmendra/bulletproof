@@ -2,7 +2,9 @@ include "App.dfy"
 include "Entries.dfy"
 include "Calendar.dfy"
 
-// Time tracking and timed sessions on top of the outliner.
+// Three timers on top of the outliner: time tracking on a project, a session,
+// which is a countdown, and the time on one task. Each runs without the others.
+// Stopping one also stops those below it, in this order.
 //
 // Everything is kept in the outline: the project's time in entries, a session
 // in one item, and the time of a task in the task's metadata. There is no
@@ -24,16 +26,27 @@ module Timer {
   // ----- More metadata keys -----
 
   function OpenKey(): string { "own-open" }        // "yes" on the session that is going on
-  function ListKey(): string { "own-list" }        // a session's timed list, by reference
   function PlannedKey(): string { "own-planned" }  // a session's planned length in milliseconds
   function SpentKey(): string { "own-spent" }      // a session's length so far in milliseconds
   function TasksKey(): string { "own-tasks" }      // how many tasks were completed in a finished session
   function LogKey(): string { "own-log" }          // the references of the interrupted tasks, one after the other
-  function LengthKey(): string { "length" }    // the length for new sessions of a list, in minutes
+  function LengthKey(): string { "length" }        // on the item of all sessions: the length for new ones, in minutes
   function PinKey(): string { "own-pin" }          // "yes" on the task that was chosen by hand
+  function TimingKey(): string { "own-timing" }    // "yes" on the timed list whose tasks receive time
 
-  function SinceKey(): string { "own-since" }      // on the open session: from when on time is not in the totals yet
-  function SeenKey(): string { "own-seen" }        // on the running entry: when the page was last open
+  // From when on time is not in the totals yet: on the open session, and on the
+  // list that is being timed.
+  function SinceKey(): string { "own-since" }
+  function TimingSinceKey(): string { "own-timing-since" }
+
+  // When the page was last open: on the running entry and the open session, and
+  // on the list that is being timed.
+  function SeenKey(): string { "own-seen" }
+  function TimingSeenKey(): string { "own-timing-seen" }
+
+  // Before version 0.5.0, a session belonged to a timed list, and its time went
+  // to the tasks. This key had the list's reference.
+  function ListKey(): string { "own-list" }
 
   // ----- State -----
 
@@ -47,14 +60,8 @@ module Timer {
   function EntryRow(s: seq<Item>): Option<nat> { RowWith(s, RunningKey(), "yes", 0) }
   function SessionRow(s: seq<Item>): Option<nat> { RowWith(s, OpenKey(), "yes", 0) }
 
-  // The timed list of the session that is going on.
-  function SessionList(s: seq<Item>): (r: Option<nat>)
-    ensures r.Some? ==> r.value < |s|
-  {
-    match SessionRow(s)
-    case None => None
-    case Some(i) => var ref := Value(s[i], ListKey()); if ref == "" then None else RowWith(s, RefKey(), ref, 0)
-  }
+  // The timed list whose tasks receive time.
+  function TimingRow(s: seq<Item>): Option<nat> { RowWith(s, TimingKey(), "yes", 0) }
 
   function PinnedIn(s: seq<Item>, i: nat, hi: nat): (r: Option<nat>)
     requires i <= |s| && hi <= |s|
@@ -80,7 +87,7 @@ module Timer {
   function ReceivingAt(s: seq<Item>): (r: Option<(nat, nat)>)
     ensures r.Some? ==> r.value.0 < |s|
   {
-    match SessionList(s)
+    match TimingRow(s)
     case None => None
     case Some(l) =>
       var v := Mirror.Stand(s, l);
@@ -105,7 +112,8 @@ module Timer {
     | PutNote(id: nat, note: string)
     | MakeHome(id: nat)                        // uses the identifiers id, id + 1 and id + 2
     | Append(mark: string, x: Item)            // as the last item of a special bullet
-    | Adopt(list: nat, session: string)
+    | PutOn(mark: string, key: string, value: string)   // on a special bullet
+    | Halt(key: string)                        // no item has "yes" for this key any more
     | ResetList(list: nat)
 
   function Change1(d: Doc, c: Change): (r: Doc)
@@ -121,15 +129,42 @@ module Timer {
       (match RowWith(d.items, MarkKey(), mark, 0)
        case None => d
        case Some(i) => if CleanCheck(x) then InsertAs(d, End(d.items, i), x.(depth := d.items[i].depth + 1)) else d)
-    case Adopt(list, session) =>
-      var i := IndexOf(d.items, list);
-      if i == |d.items| then d else MapRows(d, i + 1, End(d.items, i), c)
+    case PutOn(mark, _, _) =>
+      (match RowWith(d.items, MarkKey(), mark, 0)
+       case None => d
+       case Some(i) => MapRows(d, i, i + 1, c))
+    case Halt(k) => HaltFrom(d, k, 0)
     case ResetList(list) =>
       var i := IndexOf(d.items, list);
       if i == |d.items| then d else MapRows(d, i, End(d.items, i), c)
     case _ =>
       var i := IndexOf(d.items, c.id);
       if i == |d.items| then d else MapRows(d, i, i + 1, c)
+  }
+
+  function HaltFrom(d: Doc, k: string, from: nat): (r: Doc)
+    requires Valid(d) && from <= |d.items|
+    ensures Valid(r) && r.next == d.next && |r.items| == |d.items|
+    ensures forall i :: 0 <= i < from ==> r.items[i] == d.items[i]
+    ensures forall i :: from <= i < |d.items| ==> Value(r.items[i], k) != "yes"
+    ensures forall i, j :: 0 <= i < |d.items| && j != k ==> Value(r.items[i], j) == Value(d.items[i], j)
+    decreases |d.items| - from
+  {
+    match RowWith(d.items, k, "yes", from)
+    case None => d
+    case Some(i) =>
+      var d1 := MapRows(d, i, i + 1, DropKey(d.items[i].id, k));
+      assert d1.items[i] == Item1(d.items[i], DropKey(d.items[i].id, k));
+      RowWithFirst(d.items, k, "yes", from);
+      HaltFrom(d1, k, i + 1)
+  }
+
+  lemma RowWithFirst(s: seq<Item>, k: string, v: string, from: nat)
+    requires from <= |s| && RowWith(s, k, v, from).Some?
+    ensures forall i :: from <= i < RowWith(s, k, v, from).value ==> Value(s[i], k) != v
+    decreases |s| - from
+  {
+    if Value(s[from], k) != v { RowWithFirst(s, k, v, from + 1); }
   }
 
   // What a change does to one item. It never touches the place of an item.
@@ -143,8 +178,7 @@ module Timer {
     case AddTo(_, k, n) => if Key(k) then x.(meta := Put(x.meta, k, ToNote(NatText(Amount(x, k) + n)))) else x
     case PutText(_, text) => x.(text := ToText(text))
     case PutNote(_, note) => x.(note := ToNote(note))
-    case Adopt(_, session) =>
-      if x.done && Named(x) && Value(x, SessionKey()) == "" then x.(meta := Put(x.meta, SessionKey(), ToNote(session))) else x
+    case PutOn(_, k, v) => if Key(k) then x.(meta := Put(x.meta, k, ToNote(v))) else x
     case ResetList(_) => x.(meta := Drop(Drop(x.meta, MsKey()), BreaksKey()))
     case _ => x
   }
@@ -253,41 +287,55 @@ module Timer {
   // How often the outline says that the page is open.
   function SeenEvery(): nat { 60000 }
 
-  // When the page was last open while time was tracked.
+  function SeenAt(x: Item, k: string): Option<nat>
+  {
+    if Value(x, k) == "" then None else Some(Amount(x, k))
+  }
+
+  function SeenIn(s: seq<Item>, row: Option<nat>, k: string): Option<nat>
+    requires row.Some? ==> row.value < |s|
+  {
+    match row case None => None case Some(i) => SeenAt(s[i], k)
+  }
+
+  function Later(a: Option<nat>, b: Option<nat>): Option<nat>
+  {
+    if a.None? || (b.Some? && a.value < b.value) then b else a
+  }
+
+  // When the page was last open while any of the timers was running.
   function LastSeen(s: seq<Item>): Option<nat>
   {
-    match EntryRow(s)
-    case None => None
-    case Some(i) => SeenOn(s[i])
+    Later(Later(SeenIn(s, EntryRow(s), SeenKey()), SeenIn(s, SessionRow(s), SeenKey())), SeenIn(s, TimingRow(s), TimingSeenKey()))
   }
 
-  function SeenOn(x: Item): Option<nat>
+  // The time since a moment that is stored under `key`, which is not in the
+  // totals yet. It is the time up to now, or up to when the page was last open
+  // if that is long ago (or if the clock was set back).
+  function Elapsed1(x: Item, key: string, seen: Option<nat>, now: nat): nat
   {
-    if Value(x, SeenKey()) == "" then None else Some(Amount(x, SeenKey()))
-  }
-
-  // The time of an open session that is not in the totals yet. It is the time
-  // up to now, or up to when the page was last open if that is long ago (or if
-  // the clock was set back).
-  function Elapsed1(x: Item, seen: Option<nat>, now: nat): nat
-  {
-    if Value(x, SinceKey()) == "" then 0
+    if Value(x, key) == "" then 0
     else
-      var since := Amount(x, SinceKey());
+      var since := Amount(x, key);
       var until := match seen case None => now case Some(m) => if m <= now <= m + MaxGap() then now else m;
       if until > since then until - since else 0
   }
 
-  function Elapsed(s: seq<Item>, now: nat): nat
+  function SessionElapsed(x: Item, now: nat): nat { Elapsed1(x, SinceKey(), SeenAt(x, SeenKey()), now) }
+
+  // The time that the current task has besides its total.
+  function TaskElapsed(s: seq<Item>, now: nat): nat
   {
-    match SessionRow(s) case None => 0 case Some(i) => Elapsed1(s[i], LastSeen(s), now)
+    match TimingRow(s)
+    case None => 0
+    case Some(l) => Elapsed1(s[l], TimingSinceKey(), SeenAt(s[l], TimingSeenKey()), now)
   }
 
   // Puts the time until now in the totals of the session, and starts a new
   // stretch.
   function FlushItem(x: Item, seen: Option<nat>, now: nat): seq<Change>
   {
-    [AddTo(x.id, SpentKey(), Elapsed1(x, seen, now)), PutKey(x.id, SinceKey(), NatText(now))]
+    [AddTo(x.id, SpentKey(), Elapsed1(x, SinceKey(), seen, now)), PutKey(x.id, SinceKey(), NatText(now))]
   }
 
   // When the page was last open, after writing. It is never later than now.
@@ -296,25 +344,37 @@ module Timer {
     match seen case Some(m) => if now < m then Some(now) else seen case None => None
   }
 
-  // The time goes to the session and to the task that receives it.
-  function Unwritten(s: seq<Item>, now: nat): seq<Change>
+  function SeenBack(x: Item, key: string, now: nat): seq<Change>
+  {
+    var seen := SeenAt(x, key);
+    if SeenThen(seen, now) != seen then [PutKey(x.id, key, NatText(now))] else []
+  }
+
+  function SessionTime(s: seq<Item>, now: nat): seq<Change>
   {
     match SessionRow(s)
     case None => []
     case Some(i) =>
-      var seen := LastSeen(s);
-      var task := match Receiving(s) case None => [] case Some(id) => [AddTo(id, MsKey(), Elapsed1(s[i], seen, now))];
-      var back := match EntryRow(s)
-        case Some(e) => if SeenThen(seen, now) != seen then [PutKey(s[e].id, SeenKey(), NatText(now))] else []
-        case None => [];
-      if Value(s[i], SinceKey()) == "" then [] else FlushItem(s[i], seen, now) + task + back
+      if Value(s[i], SinceKey()) == "" then []
+      else FlushItem(s[i], SeenAt(s[i], SeenKey()), now) + SeenBack(s[i], SeenKey(), now)
+  }
+
+  // Puts the time until now in the total of the task that receives it.
+  function TaskTime(s: seq<Item>, now: nat): seq<Change>
+  {
+    match TimingRow(s)
+    case None => []
+    case Some(l) =>
+      if Value(s[l], TimingSinceKey()) == "" then []
+      else (match Receiving(s) case None => [] case Some(id) => [AddTo(id, MsKey(), TaskElapsed(s, now))])
+           + [PutKey(s[l].id, TimingSinceKey(), NatText(now))] + SeenBack(s[l], TimingSeenKey(), now)
   }
 
   function Flush(t: State, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
-    Record(t, Unwritten(Items(t), now))
+    Record(t, SessionTime(Items(t), now) + TaskTime(Items(t), now))
   }
 
   function ItemAll(x: Item, c: seq<Change>): (r: Item)
@@ -330,12 +390,12 @@ module Timer {
   lemma FlushKeepsTotal(x: Item, seen: Option<nat>, now: nat)
     requires CleanItem(x) && Value(x, SinceKey()) != ""
     ensures var y := ItemAll(x, FlushItem(x, seen, now));
-            Elapsed1(y, SeenThen(seen, now), now) == 0
-            && Amount(y, SpentKey()) == Amount(x, SpentKey()) + Elapsed1(x, seen, now)
+            Elapsed1(y, SinceKey(), SeenThen(seen, now), now) == 0
+            && Amount(y, SpentKey()) == Amount(x, SpentKey()) + Elapsed1(x, SinceKey(), seen, now)
   {
     var c := FlushItem(x, seen, now);
     var x1 := Item1(x, c[0]);
-    AddToAdds(x, SpentKey(), Elapsed1(x, seen, now), x.id);
+    AddToAdds(x, SpentKey(), Elapsed1(x, SinceKey(), seen, now), x.id);
     AmountPut(x1, SinceKey(), now);
     ItemTwo(x, c[0], c[1]);
   }
@@ -361,48 +421,122 @@ module Timer {
 
   // ----- Being there -----
 
-  // Notes on the running entry that the page is open now.
+  // Notes on the timers that are running that the page is open now.
   function See(t: State, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
-    var s := Items(t);
     // After the clock was set back, a new stretch starts.
-    var t := match LastSeen(s)
+    var t := match LastSeen(Items(t))
       case Some(seen) => if now < seen then Flush(t, now) else t
       case None => t;
-    Record(t, (match EntryRow(s) case None => [] case Some(i) => [PutKey(s[i].id, SeenKey(), NatText(now))])
-      + (match SessionRow(s) case None => [] case Some(i) =>
-           (if Value(s[i], SinceKey()) == "" then [PutKey(s[i].id, SinceKey(), NatText(now))] else [])))
+    var s := Items(t);
+    Record(t, SeeOn(s, EntryRow(s), SeenKey(), None, now) + SeeOn(s, SessionRow(s), SeenKey(), Some(SinceKey()), now)
+              + SeeOn(s, TimingRow(s), TimingSeenKey(), Some(TimingSinceKey()), now))
+  }
+
+  function SeeOn(s: seq<Item>, row: Option<nat>, seen: string, since: Option<string>, now: nat): seq<Change>
+    requires row.Some? ==> row.value < |s|
+  {
+    match row
+    case None => []
+    case Some(i) =>
+      [PutKey(s[i].id, seen, NatText(now))]
+      + if since.Some? && Value(s[i], since.value) == "" then [PutKey(s[i].id, since.value, NatText(now))] else []
+  }
+
+  predicate DueOn(s: seq<Item>, row: Option<nat>, key: string, now: nat)
+    requires row.Some? ==> row.value < |s|
+  {
+    row.Some? && match SeenAt(s[row.value], key) case None => true case Some(seen) => now < seen || now >= seen + SeenEvery()
   }
 
   // Whether there is something to write as time passes.
   predicate Due(s: seq<Item>, now: nat)
   {
-    (match EntryRow(s)
-     case None => false
-     case Some(i) => match SeenOn(s[i]) case None => true case Some(seen) => now < seen || now >= seen + SeenEvery())
-    || (match SessionRow(s) case None => false case Some(i) => Value(s[i], SinceKey()) == "")
+    DueOn(s, EntryRow(s), SeenKey(), now) || DueOn(s, SessionRow(s), SeenKey(), now) || DueOn(s, TimingRow(s), TimingSeenKey(), now)
+    || (SessionRow(s).Some? && (Value(s[SessionRow(s).value], SinceKey()) == "" || Value(s[SessionRow(s).value], ListKey()) != ""))
   }
 
-  // Runs every second. A session ends as of the time when the page was last
-  // open if that is longer ago than `gap`: the page was closed, or the computer
-  // was asleep. Tracking the project goes on either way.
+  // Runs every second. A session and the time on a task end as of the time when
+  // the page was last open if that is longer ago than `gap`: the page was
+  // closed, or the computer was asleep. Tracking the project goes on either way.
   function Beat(t: State, gap: nat, wall: nat, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
-    var s := Items(t);
-    if !Due(s, now) then t
+    if !Due(Items(t), now) then t
     else
-      var t := match LastSeen(s)
+      var t := Separate(t);
+      var s := Items(t);
+      var t := match SeenIn(s, SessionRow(s), SeenKey())
         case None => t
         case Some(seen) =>
           if now <= seen + gap then t
           else
             var ago := (now - seen) / 1000;
             EndSession(t, if wall > ago then wall - ago else 0, seen);
+      var s := Items(t);
+      var t := match SeenIn(s, TimingRow(s), TimingSeenKey())
+        case None => t
+        case Some(seen) => if now <= seen + gap then t else StopTask(t, seen);
       See(t, now)
+  }
+
+  // Makes two timers of a session that was started before version 0.5.0: the
+  // session, and the time on the tasks of its list. Both go on from the same
+  // moment, which was noted on the running entry.
+  function Separate(t: State): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    match SessionRow(s)
+    case None => t
+    case Some(i) =>
+      var x := s[i];
+      var ref := Value(x, ListKey());
+      if ref == "" then t
+      else
+        var seen := SeenIn(s, EntryRow(s), SeenKey());
+        var list := RowWith(s, RefKey(), ref, 0);
+        var tasks := if list.None? || TimingRow(s).Some? || ActiveIn(Mirror.Stand(s, list.value), list.value).None? then []
+          else CopyMoment(x, s[list.value].id, seen);
+        Record(t, [DropKey(x.id, ListKey())]
+          + (match seen case None => [] case Some(n) => [PutKey(x.id, SeenKey(), NatText(n))]) + tasks)
+  }
+
+  function CopyMoment(x: Item, list: nat, seen: Option<nat>): seq<Change>
+  {
+    [PutKey(list, TimingKey(), "yes")]
+    + (if Value(x, SinceKey()) == "" then [] else [PutKey(list, TimingSinceKey(), NatText(Amount(x, SinceKey())))])
+    + (match seen case None => [] case Some(n) => [PutKey(list, TimingSeenKey(), NatText(n))])
+  }
+
+  // The task then has the same time as in the session.
+  lemma CopyKeeps(x: Item, list: Item, seen: nat, now: nat)
+    requires CleanItem(x) && CleanItem(list) && Value(x, SinceKey()) != ""
+    ensures var y := ItemAll(list, CopyMoment(x, list.id, Some(seen)));
+            Flag(y, TimingKey())
+            && Elapsed1(y, TimingSinceKey(), SeenAt(y, TimingSeenKey()), now) == Elapsed1(x, SinceKey(), Some(seen), now)
+  {
+    var since := Amount(x, SinceKey());
+    var c := CopyMoment(x, list.id, Some(seen));
+    assert c == [PutKey(list.id, TimingKey(), "yes"), PutKey(list.id, TimingSinceKey(), NatText(since)), PutKey(list.id, TimingSeenKey(), NatText(seen))];
+    var y1 := Item1(list, c[0]);
+    var y2 := Item1(y1, c[1]);
+    var y := Item1(y2, c[2]);
+    assert c[1..] == [c[1], c[2]];
+    ItemTwo(y1, c[1], c[2]);
+    assert ItemAll(list, c) == y;
+    assert |TimingKey()| == 10 && |TimingSinceKey()| == 16 && |TimingSeenKey()| == 15;
+    assert ToNote("yes") == "yes";
+    AmountPut(y1, TimingSinceKey(), since);
+    AmountPut(y2, TimingSeenKey(), seen);
+    NatTextSome(since);
+    NatTextSome(seen);
+    assert Value(y, TimingSinceKey()) == Value(y2, TimingSinceKey());
+    assert CleanNote(NatText(since)) && CleanNote(NatText(seen)) by { NatRoundTrip(since); NatRoundTrip(seen); }
   }
 
   // Takes over what older versions of the page kept apart: `last` is when time
@@ -413,7 +547,7 @@ module Timer {
   {
     var s := Items(t);
     Record(t, (match EntryRow(s) case None => [] case Some(i) =>
-                 if SeenOn(s[i]).Some? then [] else [PutKey(s[i].id, SeenKey(), NatText(last))])
+                 if SeenAt(s[i], SeenKey()).Some? then [] else [PutKey(s[i].id, SeenKey(), NatText(last))])
       + (match SessionRow(s) case None => [] case Some(i) =>
            if Value(s[i], SinceKey()) != "" then []
            else [PutKey(s[i].id, SinceKey(), NatText(if pending < last then last - pending else 0))]))
@@ -422,7 +556,7 @@ module Timer {
   // The time that was not in the totals is counted, all of it and only once.
   lemma TakeOverKeeps(x: Item, last: nat, pending: nat)
     requires CleanItem(x) && pending <= last
-    ensures Elapsed1(Item1(x, PutKey(x.id, SinceKey(), NatText(last - pending))), Some(last), last) == pending
+    ensures Elapsed1(Item1(x, PutKey(x.id, SinceKey(), NatText(last - pending))), SinceKey(), Some(last), last) == pending
   {
     AmountPut(x, SinceKey(), last - pending);
     NatTextSome(last - pending);
@@ -469,7 +603,8 @@ module Timer {
   }
 
   // Starts tracking the project that contains an item. If another project is
-  // being tracked, that entry ends first. `wall` is the time in seconds.
+  // being tracked, that entry ends first, and the other timers go on. `wall` is
+  // the time in seconds.
   function StartTracking(t: State, id: nat, wall: nat, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
@@ -483,7 +618,7 @@ module Timer {
       if Special(s, p) then t
       else if EntryRow(s).Some? && ref != "" && Value(s[EntryRow(s).value], ProjectKey()) == ref then t
       else
-        var t1 := StopTracking(t, wall, now);
+        var t1 := EndEntries(t, wall);
         var s1 := Items(t1);
         var q := IndexOf(s1, s[p].id);
         if q == |s1| then t1
@@ -497,26 +632,39 @@ module Timer {
                   Pair(SeenKey(), NatText(now))]))])
   }
 
-  // Ends the entry that is running. That also ends the session, if there is
-  // one.
+  // Stops tracking. That also ends the session and stops the time on the task.
   function StopTracking(t: State, wall: nat, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
-    var t := EndSession(t, wall, now);
-    var s := Items(t);
-    match EntryRow(s)
-    case None => t
-    case Some(i) =>
-      var x := s[i];
-      match SpanOf(s, x, wall)
-      case None => Record(t, [DropKey(x.id, RunningKey()), DropKey(x.id, SeenKey())])
-      case Some(span) =>
-        // The name as it was written, so that a later change by hand is noticed.
-        var name := match ReadLine(x.text) case Some(l) => l.name case None => span.name;
-        Record(t, [PutText(x.id, EntryText(span.start, Some(span.end), name)),
-                   PutKey(x.id, StartKey(), NatText(span.start)), PutKey(x.id, EndKey(), NatText(span.end)),
-                   DropKey(x.id, RunningKey()), DropKey(x.id, SeenKey())])
+    if EntryRow(Items(t)).None? then t else EndEntries(EndSession(StopTask(t, now), wall, now), wall)
+  }
+
+  // Ends the entry that is running. There are more if several devices started
+  // one without a connection.
+  function EndEntries(t: State, wall: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    if EntryRow(Items(t)).None? then t else Record(t, EntryEnds(Items(t), 0, wall) + [Halt(RunningKey())])
+  }
+
+  function EntryEnds(s: seq<Item>, i: nat, wall: nat): seq<Change>
+    requires i <= |s|
+    decreases |s| - i
+  {
+    match RowWith(s, RunningKey(), "yes", i)
+    case None => []
+    case Some(k) =>
+      var x := s[k];
+      (match SpanOf(s, x, wall)
+       case None => []
+       case Some(span) =>
+         // The name as it was written, so that a later change by hand is noticed.
+         var name := match ReadLine(x.text) case Some(l) => l.name case None => span.name;
+         [PutText(x.id, EntryText(span.start, Some(span.end), name)),
+          PutKey(x.id, StartKey(), NatText(span.start)), PutKey(x.id, EndKey(), NatText(span.end))])
+      + [DropKey(x.id, SeenKey())] + EntryEnds(s, k + 1, wall)
   }
 
   // ----- Changing when tracking began -----
@@ -525,7 +673,6 @@ module Timer {
   datatype StartPlan = StartPlan(
     start: nat,              // when it would begin
     future: bool,            // that is later than now, and not possible
-    session: Option<nat>,    // that is later than when the open session began, which is not possible either
     clash: Option<Span>)     // the entry that ends last, if it ends after that: the time in both would count twice
 
   // The entry that ends last among those that began before now, without the
@@ -554,21 +701,15 @@ module Timer {
       case (Some(e), Some(i)) => LatestFrom(s, i + 1, End(s, i), e, wall)
       case _ => None;
     var start := if latest.Some? && latest.value.end / 60 == from / 60 then latest.value.end else from;
-    var session := match SessionRow(s) case None => None case Some(i) => Some(Amount(s[i], StartKey()));
-    StartPlan(start, start > wall, if session.Some? && start / 60 > session.value / 60 then session else None,
-              if latest.Some? && latest.value.end > start then latest else None)
+    StartPlan(start, start > wall, if latest.Some? && latest.value.end > start then latest else None)
   }
 
-  // The time that is possible: not after now, and not after the session began.
+  // The time that is possible: not after now.
   function StartIn(s: seq<Item>, from: nat, wall: nat): (r: nat)
     ensures r <= wall
-    ensures SessionRow(s).Some? ==> r <= Amount(s[SessionRow(s).value], StartKey())
   {
     var start := PlanStart(s, from, wall).start;
-    var a := if start > wall then wall else start;
-    match SessionRow(s)
-    case None => a
-    case Some(i) => if a > Amount(s[i], StartKey()) then Amount(s[i], StartKey()) else a
+    if start > wall then wall else start
   }
 
   function StartChanges(x: Item, start: nat, name: string): seq<Change>
@@ -612,79 +753,152 @@ module Timer {
 
   function DefaultLength(): nat { 60 }
 
-  function LengthOf(x: Item): (r: nat)
-    ensures 1 <= r <= 600
+  predicate IsLength(n: nat) { 1 <= n <= 600 }
+
+  // The length for new sessions, in minutes. Before version 0.5.0 each timed
+  // list had one, and the first of these counts until another is chosen.
+  function SessionLength(s: seq<Item>): (r: nat)
+    ensures IsLength(r)
   {
-    var n := Amount(x, LengthKey()); if 1 <= n <= 600 then n else DefaultLength()
+    match RowWith(s, MarkKey(), SessionsMark(), 0)
+    case Some(i) => if IsLength(Amount(s[i], LengthKey())) then Amount(s[i], LengthKey()) else FirstLength(s, 0)
+    case None => FirstLength(s, 0)
   }
 
-  // A session starts for a timed list, and only while its project is tracked.
-  predicate CanStart(s: seq<Item>, i: nat)
-    requires WF(s) && i < |s|
+  function FirstLength(s: seq<Item>, i: nat): (r: nat)
+    requires i <= |s|
+    ensures IsLength(r)
+    decreases |s| - i
   {
-    Flag(s[i], TimedKey()) && SessionRow(s).None? &&
-    match EntryRow(s)
-    case None => false
-    case Some(e) => var ref := Value(s[ProjectOf(s, i)], RefKey()); ref != "" && Value(s[e], ProjectKey()) == ref
+    if i == |s| then DefaultLength()
+    else if Flag(s[i], TimedKey()) && IsLength(Amount(s[i], LengthKey())) then Amount(s[i], LengthKey())
+    else FirstLength(s, i + 1)
   }
 
-  function StartSession(t: State, id: nat, wall: nat, now: nat): (r: State)
+  function StartSession(t: State, wall: nat, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
     var s := Items(t);
-    var i := IndexOf(s, id);
-    if i == |s| || !CanStart(s, i) then t
+    if SessionRow(s).Some? then t
     else
-      var (list, give) := RefOf(s, i, now);
-      var session := FreshRef(s, now + 1, |s|);
       var fresh_ := NewId(t);
-      Record(t, give + [MakeHome(fresh_), Append(SessionsMark(),
-        Item(fresh_ + 3, 0, DayText(wall) + "T" + ClockText(wall), "", false, false,
-             [Pair(OpenKey(), "yes"), Pair(RefKey(), session), Pair(ListKey(), list),
-              Pair(StartKey(), NatText(wall)), Pair(PlannedKey(), NatText(LengthOf(s[i]) * 60000)),
-              Pair(SinceKey(), NatText(now))])),
-        Adopt(id, session)]
-        + if EntryRow(s).Some? then [PutKey(s[EntryRow(s).value].id, SeenKey(), NatText(now))] else [])
+      Record(t, [MakeHome(fresh_), Append(SessionsMark(), NewSession(s, fresh_ + 3, wall, now))])
   }
 
+  function NewSession(s: seq<Item>, id: nat, wall: nat, now: nat): Item
+  {
+    Item(id, 0, DayText(wall) + "T" + ClockText(wall), "", false, false,
+         [Pair(OpenKey(), "yes"), Pair(RefKey(), FreshRef(s, now + 1, |s|)),
+          Pair(StartKey(), NatText(wall)), Pair(PlannedKey(), NatText(SessionLength(s) * 60000)),
+          Pair(SinceKey(), NatText(now)), Pair(SeenKey(), NatText(now))])
+  }
+
+  // Ends the session. That also stops the time on the task.
   function EndSession(t: State, wall: nat, now: nat): (r: State)
     requires Good(t)
     ensures Good(r)
   {
-    var t := Flush(t, now);
-    var s := Items(t);
-    match SessionRow(s)
-    case None => t
-    case Some(i) =>
-      var x := s[i];
-      var start := Amount(x, StartKey());
-      var end := if wall < start then start else wall;
-      var tasks := TasksOf(s, x);
-      Record(t, [PutKey(x.id, EndKey(), NatText(end)), PutKey(x.id, TasksKey(), NatText(tasks)), DropKey(x.id, OpenKey()),
-                 DropKey(x.id, SinceKey()),
-                 PutNote(x.id, SessionNote(x, start, end, tasks))])
+    if SessionRow(Items(t)).None? then t
+    else
+      var t := StopTask(t, now);
+      var s := Items(t);
+      Record(t, SessionEnds(s, 0, wall, now) + [Halt(OpenKey())])
   }
 
-  // How many tasks of its list were completed in a session.
+  // As with entries, there can be more than one.
+  function SessionEnds(s: seq<Item>, i: nat, wall: nat, now: nat): seq<Change>
+    requires i <= |s|
+    decreases |s| - i
+  {
+    match RowWith(s, OpenKey(), "yes", i)
+    case None => []
+    case Some(k) =>
+      var x := s[k];
+      var start := Amount(x, StartKey());
+      var end := if wall < start then start else wall;
+      var spent := Amount(x, SpentKey()) + SessionElapsed(x, now);
+      var tasks := TasksOf(s, x);
+      [PutKey(x.id, SpentKey(), NatText(spent)), PutKey(x.id, EndKey(), NatText(end)), PutKey(x.id, TasksKey(), NatText(tasks)),
+       DropKey(x.id, SinceKey()), DropKey(x.id, SeenKey()), DropKey(x.id, ListKey()),
+       PutNote(x.id, SessionNote(x, start, end, spent, tasks))]
+      + SessionEnds(s, k + 1, wall, now)
+  }
+
+  // How many tasks were completed in a session, in all timed lists.
   function TasksOf(s: seq<Item>, x: Item): nat
   {
     var ref := Value(x, RefKey());
-    var list := Value(x, ListKey());
-    if ref == "" || list == "" then Amount(x, TasksKey())
-    else if !Flag(x, OpenKey()) then Amount(x, TasksKey())
-    else match RowWith(s, RefKey(), list, 0)
-      case None => 0
-      case Some(l) => DoneLeaves(Mirror.Stand(s, l), l + 1, End(s, l), ref)
+    if ref == "" || !Flag(x, OpenKey()) then Amount(x, TasksKey()) else |DoneIn(s, 0, ref, [])|
   }
 
-  function SessionNote(x: Item, start: nat, end: nat, tasks: nat): string
+  function DoneIn(s: seq<Item>, i: nat, ref: string, acc: seq<nat>): seq<nat>
+    requires i <= |s|
+    decreases |s| - i
+  {
+    match RowWith(s, TimedKey(), "yes", i)
+    case None => acc
+    case Some(l) => DoneIn(s, End(s, l), ref, DoneTasks(Mirror.Stand(s, l), l + 1, End(s, l), ref, acc))
+  }
+
+  // Adds the tasks from i up to j that were completed in a session. A task that
+  // is in several lists, by mirrors, is added once.
+  function DoneTasks(s: seq<Item>, i: nat, j: nat, ref: string, acc: seq<nat>): seq<nat>
+    requires i <= |s| && j <= |s|
+    decreases |s| - i
+  {
+    if i >= j then acc
+    else DoneTasks(s, AfterSteps(s, i), j, ref,
+                   if s[i].done && Value(s[i], SessionKey()) == ref && Leaf(s, i) && s[i].id !in acc then acc + [s[i].id] else acc)
+  }
+
+  function SessionNote(x: Item, start: nat, end: nat, spent: nat, tasks: nat): string
   {
     var breaks := |Words(Value(x, LogKey()))|;
     DayText(start) + " " + ClockText(start) + Dash() + EndText(start, end)
-    + ", " + Units(Amount(x, SpentKey())) + " of " + Units(Amount(x, PlannedKey()))
+    + ", " + Units(spent) + " of " + Units(Amount(x, PlannedKey()))
     + ", " + NatText(tasks) + (if tasks == 1 then " task" else " tasks")
     + (if breaks == 0 then "" else ", " + NatText(breaks) + (if breaks == 1 then " interruption" else " interruptions"))
+  }
+
+  // ----- The time on a task -----
+
+  // The task of a list that has time next, if there is any left to do.
+  function NextIn(s: seq<Item>, list: nat): Option<nat>
+  {
+    var l := IndexOf(s, list);
+    if l == |s| then None else ActiveIn(Mirror.Stand(s, l), l)
+  }
+
+  // Starts the time on a task of a timed list: the one that is given, or else
+  // the next one. If another task has time now, that one stops.
+  function StartTask(t: State, list: nat, task: Option<nat>, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    var l := IndexOf(s, list);
+    if l == |s| || !Flag(s[l], TimedKey()) then t
+    else
+      var k := match task case Some(id) => IndexOf(s, id) case None => |s|;
+      if task.Some? && (k == |s| || !Open(s[k])) then t
+      else
+        var t1 := Record(t, TaskTime(s, now) + if k == |s| then [] else Unpin(s, 0) + [PutKey(s[k].id, PinKey(), "yes")]);
+        if NextIn(Items(t1), list).None? then t
+        else if TimingRow(s) == Some(l) then t1
+        else Record(t1, [Halt(TimingKey()), PutKey(list, TimingKey(), "yes"), PutKey(list, TimingSinceKey(), NatText(now)),
+                         PutKey(list, TimingSeenKey(), NatText(now))])
+  }
+
+  // Stops the time on the task, and nothing else.
+  function StopTask(t: State, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    match TimingRow(s)
+    case None => t
+    case Some(l) => Record(t, TaskTime(s, now) + [DropKey(s[l].id, TimingSinceKey()), DropKey(s[l].id, TimingSeenKey()), Halt(TimingKey())])
   }
 
   // ----- Interruptions -----
@@ -776,7 +990,7 @@ module Timer {
       if ListOf(s, b).None? || Flag(s[b], TimedKey()) then plain
       else
         var session := match SessionRow(s)
-          case Some(i) => if SessionList(s) == ListOf(s, b) then Value(s[i], RefKey()) else ""
+          case Some(i) => Value(s[i], RefKey())
           case None => "";
         App.Settle(App.Commit(a, TickRun(a.doc, b, e, !AllDone(s, b, e), session), a.cursor, App.NoGroup))
   }
@@ -787,8 +1001,7 @@ module Timer {
     | Edit(c: App.Command)
     | ToggleTimed(id: nat)
     | ToggleSingle(id: nat)
-    | TogglePin(id: nat)
-    | SetLength(id: nat, minutes: nat)
+    | SetLength(minutes: nat)                  // of sessions
     | ResetTimes(id: nat)
     | SetTime(id: nat, ms: nat)                // the time of an item, with what is nested under it
     | SetAllotted(id: nat, minutes: nat)       // 0 for the usual time
@@ -798,8 +1011,10 @@ module Timer {
     | Track(id: nat, wall: nat)
     | Pause(wall: nat)
     | StartAt(from: nat, wall: nat)            // when the running entry began, in whole minutes
-    | Begin(id: nat, wall: nat)
+    | Begin(wall: nat)                         // a session
     | Finish(wall: nat)
+    | Work(list: nat, task: Option<nat>)       // on a task, or on the next one of the list
+    | Rest
     | Break
     | Unbreak
     | Tock(gap: nat, wall: nat)                // time passes
@@ -896,12 +1111,10 @@ module Timer {
     match c
     case ToggleTimed(id) => ToggleTimed(Mirror.OwnId(s, id))
     case ToggleSingle(id) => ToggleSingle(Mirror.OwnId(s, id))
-    case TogglePin(id) => TogglePin(Mirror.OwnId(s, id))
-    case SetLength(id, n) => SetLength(Mirror.OwnId(s, id), n)
     case ResetTimes(id) => ResetTimes(Mirror.OwnId(s, id))
     case SetTime(id, ms) => SetTime(Mirror.OwnId(s, id), ms)
     case SetAllotted(id, n) => SetAllotted(Mirror.OwnId(s, id), n)
-    case Begin(id, wall) => Begin(Mirror.OwnId(s, id), wall)
+    case Work(list, task) => Work(Mirror.OwnId(s, list), match task case None => None case Some(id) => Some(Mirror.OwnId(s, id)))
     case _ => c
   }
 
@@ -941,25 +1154,16 @@ module Timer {
     match c
     case Edit(ToggleDone(x, y)) => Toggle(t, x, y)
     case Edit(k) => App.Step(t, k)
-    case ToggleTimed(id) => SetFlag(t, id, TimedKey())
+    case ToggleTimed(id) =>
+      var on := TimingRow(s);
+      SetFlag(if on.Some? && s[on.value].id == id then StopTask(t, now) else t, id, TimedKey())
     case ToggleSingle(id) => SetFlag(t, id, SingleKey())
-    case TogglePin(id) =>
-      var i := IndexOf(s, id);
-      if i == |s| then t
-      else Record(t, Unpin(s, 0) + if Flag(s[i], PinKey()) then [] else [PutKey(id, PinKey(), "yes")])
-    case SetLength(id, n) =>
+    case SetLength(n) =>
       var m := if n < 1 then 1 else if n > 600 then 600 else n;
       // The length of a session that is going on changes with it.
-      var i := IndexOf(s, id);
-      Record(t, [PutKey(id, LengthKey(), NatText(m))]
-        + if i < |s| && SessionList(s) == Some(i) && SessionRow(s).Some?
-          then [PutKey(s[SessionRow(s).value].id, PlannedKey(), NatText(m * 60000))] else [])
-    case ResetTimes(id) =>
-      var t := Flush(t, now);
-      var i := IndexOf(s, id);
-      Record(t, [ResetList(id)]
-        + if i < |s| && SessionList(s) == Some(i) && SessionRow(s).Some?
-          then [PutKey(s[SessionRow(s).value].id, SpentKey(), "0"), DropKey(s[SessionRow(s).value].id, LogKey())] else [])
+      Record(t, [MakeHome(NewId(t)), PutOn(SessionsMark(), LengthKey(), NatText(m))]
+        + if SessionRow(s).Some? then [PutKey(s[SessionRow(s).value].id, PlannedKey(), NatText(m * 60000))] else [])
+    case ResetTimes(id) => Record(Flush(t, now), [ResetList(id)])
     case SetTime(id, ms) =>
       // What was counted until now is replaced too.
       var t := Flush(t, now);
@@ -982,8 +1186,10 @@ module Timer {
     case Track(id, wall) => StartTracking(t, id, wall, now)
     case Pause(wall) => StopTracking(t, wall, now)
     case StartAt(from, wall) => SetStart(t, from, wall)
-    case Begin(id, wall) => StartSession(t, id, wall, now)
+    case Begin(wall) => StartSession(t, wall, now)
     case Finish(wall) => EndSession(t, wall, now)
+    case Work(list, task) => StartTask(t, list, task, now)
+    case Rest => StopTask(t, now)
     case Break => Interrupt(t, now)
     case Unbreak => Uninterrupt(t)
     case Tock(gap, wall) => Beat(t, gap, wall, now)
@@ -1001,15 +1207,440 @@ module Timer {
     var r := Tidy(t, c, Apply(t, c, now));
     // Writing goes through the whole undo history, so it is only done when the
     // time that comes next belongs elsewhere. That is known once mirrors agree.
-    if !c.Tock? && !c.Here? && !Looks(c) && MovesOn(Items(t), Items(r), now)
-    then var t := Flush(t, now); Tidy(t, c, Apply(t, c, now))
+    var r := if !c.Tock? && !c.Here? && !Looks(c) && MovesOn(Items(t), Items(r), now)
+      then var t := Flush(t, now); Tidy(t, c, Apply(t, c, now))
+      else r;
+    // After the last task of the list, the time on tasks stops.
+    if c.Edit? && c.c.ToggleDone? && TimingRow(Items(r)).Some? && Receiving(Items(r)).None?
+    then Tidy(r, Rest, StopTask(r, now))
     else r
   }
 
   // Whether there is time to write before the outline becomes `q`.
   predicate MovesOn(s: seq<Item>, q: seq<Item>, now: nat)
   {
-    Elapsed(s, now) > 0 && (Receiving(q) != Receiving(s) || SessionRow(q).None?)
+    (TaskElapsed(s, now) > 0 && Receiving(q) != Receiving(s))
+    || (SessionRow(s).Some? && SessionElapsed(s[SessionRow(s).value], now) > 0 && SessionRow(q).None?)
+  }
+
+  // ----- What stops and what does not -----
+
+  // Whether a timer is running: tracking, a session or the time on a task, by
+  // the key that it has.
+  ghost predicate Runs(s: seq<Item>, k: string) { exists i :: 0 <= i < |s| && Value(s[i], k) == "yes" }
+  ghost predicate Same(s: seq<Item>, q: seq<Item>, k: string) { Runs(s, k) <==> Runs(q, k) }
+
+  ghost predicate TimerKey(k: string) { k == RunningKey() || k == OpenKey() || k == TimingKey() }
+
+  // A change that neither starts nor stops the timer with this key.
+  ghost predicate Quiet(c: Change, k: string)
+  {
+    match c
+    case PutKey(_, j, _) => j != k
+    case DropKey(_, j) => j != k
+    case AddTo(_, j, _) => j != k
+    case PutOn(_, j, _) => j != k
+    case Halt(j) => j != k
+    case Append(_, x) => Value(x, k) != "yes"
+    case _ => true
+  }
+
+  ghost predicate AllQuiet(c: seq<Change>, k: string) { forall i :: 0 <= i < |c| ==> Quiet(c[i], k) }
+
+  lemma TimerKeys()
+    ensures RunningKey() != OpenKey() && RunningKey() != TimingKey() && OpenKey() != TimingKey()
+    ensures forall k :: TimerKey(k) ==> k !in [ListKey(), PlannedKey(), SpentKey(), TasksKey(), LogKey(), LengthKey(), PinKey(),
+              SinceKey(), TimingSinceKey(), SeenKey(), TimingSeenKey(), StartKey(), EndKey(), ProjectKey(), NameKey(), RefKey(),
+              MsKey(), BreaksKey(), SessionKey(), MarkKey(), MirrorKey(), Mirror.Format.FormatKey(), TimedKey()]
+  {
+    assert RunningKey()[4] == 'r' && RunningKey()[5] == 'u' && OpenKey()[4] == 'o' && TimingKey()[4] == 't' && TimingKey()[5] == 'i';
+    assert ListKey()[4] == 'l' && PlannedKey()[4] == 'p' && SpentKey()[4] == 's' && TasksKey()[5] == 'a' && LogKey()[4] == 'l';
+    assert LengthKey()[0] == 'l' && PinKey()[4] == 'p' && SinceKey()[4] == 's' && |TimingSinceKey()| == 16 && SeenKey()[4] == 's';
+    assert |TimingSeenKey()| == 15 && StartKey()[4] == 's' && EndKey()[4] == 'e' && ProjectKey()[4] == 'p' && NameKey()[4] == 'n';
+    assert RefKey()[4] == 'r' && RefKey()[5] == 'e' && MsKey()[4] == 'm' && BreaksKey()[4] == 'b' && SessionKey()[4] == 's';
+    assert |MarkKey()| == 8 && MirrorKey()[0] == 'm' && Mirror.Format.FormatKey()[0] == 'f' && TimedKey()[0] == 't';
+  }
+
+  lemma NoKey(x: Item, k: string)
+    requires forall i :: 0 <= i < |x.meta| ==> x.meta[i].key != k
+    ensures Value(x, k) == ""
+  { NoPair(x.meta, k); }
+
+  lemma NoPair(m: Meta, k: string)
+    requires forall i :: 0 <= i < |m| ==> m[i].key != k
+    ensures Get(m, k) == None
+  {
+    if |m| > 0 { NoPair(m[1..], k); }
+  }
+
+  lemma InsertSame(d: Doc, q: nat, x: Item, k: string)
+    requires Valid(d) && CleanItem(x) && Fits(d.items, q, x.depth) && Value(x, k) != "yes"
+    ensures Same(d.items, InsertAs(d, q, x).items, k)
+  {
+    if x.id >= d.next {
+      var s, r := d.items, InsertAs(d, q, x).items;
+      var added := Renumber([x], x.id);
+      assert r == s[..q] + added + s[q..];
+      assert |added| == 1 && added[0].meta == x.meta;
+      assert r[q] == added[0];
+      forall i | 0 <= i < |s| && Value(s[i], k) == "yes" ensures Runs(r, k) {
+        assert r[if i < q then i else i + 1] == s[i];
+      }
+      forall i | 0 <= i < |r| && Value(r[i], k) == "yes" ensures Runs(s, k) {
+        assert i != q;
+        assert r[i] == s[if i < q then i else i - 1];
+      }
+    }
+  }
+
+  lemma EnsureSame(d: Doc, id: nat, depth: nat, x: Item, parent: Option<string>, k: string)
+    requires Valid(d) && x.id == id && Value(x, k) != "yes"
+    ensures Same(d.items, Ensure(d, id, depth, x, parent).items, k)
+  {
+    if CleanCheck(x) && RowWith(d.items, MarkKey(), Value(x, MarkKey()), 0).None? {
+      match parent
+      case None => InsertSame(d, |d.items|, x.(depth := 0), k);
+      case Some(mark) =>
+        match RowWith(d.items, MarkKey(), mark, 0)
+        case None =>
+        case Some(i) => InsertSame(d, End(d.items, i), x.(depth := d.items[i].depth + 1), k);
+    }
+  }
+
+  lemma ItemSame(x: Item, c: Change, k: string)
+    requires CleanItem(x) && TimerKey(k) && Quiet(c, k)
+    ensures Value(Item1(x, c), k) == Value(x, k)
+  { TimerKeys(); }
+
+  lemma ChangeSame(d: Doc, c: Change, k: string)
+    requires Valid(d) && TimerKey(k) && Quiet(c, k)
+    ensures Same(d.items, Change1(d, c).items, k)
+  {
+    TimerKeys();
+    match c
+    case MakeHome(id) =>
+      var x1 := Titled(id, 0, "Time tracking", HomeMark());
+      NoKey(x1, k);
+      var d1 := Ensure(d, id, 0, x1, None);
+      EnsureSame(d, id, 0, x1, None, k);
+      var x2 := Titled(id + 1, 1, "Sessions", SessionsMark());
+      NoKey(x2, k);
+      var d2 := Ensure(d1, id + 1, 1, x2, Some(HomeMark()));
+      EnsureSame(d1, id + 1, 1, x2, Some(HomeMark()), k);
+      var x3 := Titled(id + 2, 1, "Time entries", EntriesMark());
+      NoKey(x3, k);
+      EnsureSame(d2, id + 2, 1, x3, Some(HomeMark()), k);
+    case Append(mark, x) =>
+      match RowWith(d.items, MarkKey(), mark, 0) {
+        case None =>
+        case Some(i) => if CleanCheck(x) { InsertSame(d, End(d.items, i), x.(depth := d.items[i].depth + 1), k); }
+      }
+    case Halt(j) =>
+      var s, r := d.items, Change1(d, c).items;
+      assert forall i :: 0 <= i < |s| ==> Value(r[i], k) == Value(s[i], k);
+    case _ =>
+      var s, r := d.items, Change1(d, c).items;
+      forall i | 0 <= i < |s| ensures Value(r[i], k) == Value(s[i], k) { ItemSame(s[i], c, k); }
+  }
+
+  lemma AllSame(d: Doc, c: seq<Change>, k: string)
+    requires Valid(d) && TimerKey(k) && AllQuiet(c, k)
+    ensures Same(d.items, ChangeAll(d, c).items, k)
+    decreases |c|
+  {
+    if |c| > 0 {
+      ChangeSame(d, c[0], k);
+      AllSame(Change1(d, c[0]), c[1..], k);
+    }
+  }
+
+  lemma AllThen(d: Doc, a: seq<Change>, b: seq<Change>)
+    requires Valid(d)
+    ensures ChangeAll(d, a + b) == ChangeAll(ChangeAll(d, a), b)
+    decreases |a|
+  {
+    if |a| == 0 { assert a + b == b; }
+    else {
+      assert (a + b)[1..] == a[1..] + b;
+      AllThen(Change1(d, a[0]), a[1..], b);
+    }
+  }
+
+  // When `Halt` is the last change, the timer is off.
+  lemma HaltStops(d: Doc, a: seq<Change>, k: string)
+    requires Valid(d)
+    ensures !Runs(ChangeAll(d, a + [Halt(k)]).items, k)
+  {
+    AllThen(d, a, [Halt(k)]);
+    var d1 := ChangeAll(d, a);
+    assert [Halt(k)][1..] == [];
+    assert ChangeAll(d1, [Halt(k)]) == Change1(d1, Halt(k));
+  }
+
+  lemma FlushSame(t: State, now: nat, k: string)
+    requires Good(t) && TimerKey(k)
+    ensures AllQuiet(SessionTime(Items(t), now), k) && AllQuiet(TaskTime(Items(t), now), k)
+    ensures Same(Items(t), Items(Flush(t, now)), k)
+  {
+    TimerKeys();
+    var c := SessionTime(Items(t), now) + TaskTime(Items(t), now);
+    assert AllQuiet(c, k);
+    if |c| > 0 { AllSame(t.doc, c, k); }
+  }
+
+  lemma StopTaskStops(t: State, now: nat)
+    requires Good(t)
+    ensures !Runs(Items(StopTask(t, now)), TimingKey())
+    ensures forall k :: TimerKey(k) && k != TimingKey() ==> Same(Items(t), Items(StopTask(t, now)), k)
+  {
+    TimerKeys();
+    var s := Items(t);
+    match TimingRow(s)
+    case None =>
+    case Some(l) =>
+      var a := TaskTime(s, now) + [DropKey(s[l].id, TimingSinceKey()), DropKey(s[l].id, TimingSeenKey())];
+      var c := TaskTime(s, now) + [DropKey(s[l].id, TimingSinceKey()), DropKey(s[l].id, TimingSeenKey()), Halt(TimingKey())];
+      assert c == a + [Halt(TimingKey())];
+      HaltStops(t.doc, a, TimingKey());
+      forall k | TimerKey(k) && k != TimingKey() ensures Same(s, Items(StopTask(t, now)), k) {
+        FlushSame(t, now, k);
+        AllSame(t.doc, c, k);
+      }
+  }
+
+  lemma SessionEndsQuiet(s: seq<Item>, i: nat, wall: nat, now: nat, k: string)
+    requires i <= |s| && TimerKey(k)
+    ensures AllQuiet(SessionEnds(s, i, wall, now), k)
+    decreases |s| - i
+  {
+    TimerKeys();
+    match RowWith(s, OpenKey(), "yes", i)
+    case None =>
+    case Some(j) => SessionEndsQuiet(s, j + 1, wall, now, k);
+  }
+
+  lemma CloseSessions(t: State, wall: nat, now: nat)
+    requires Good(t)
+    ensures var r := Record(t, SessionEnds(Items(t), 0, wall, now) + [Halt(OpenKey())]);
+            !Runs(Items(r), OpenKey()) && Same(Items(t), Items(r), RunningKey()) && Same(Items(t), Items(r), TimingKey())
+  {
+    var a := SessionEnds(Items(t), 0, wall, now);
+    HaltStops(t.doc, a, OpenKey());
+    forall k | k == RunningKey() || k == TimingKey() ensures Same(Items(t), ChangeAll(t.doc, a + [Halt(OpenKey())]).items, k) {
+      SessionEndsQuiet(Items(t), 0, wall, now, k);
+      TimerKeys();
+      AllSame(t.doc, a + [Halt(OpenKey())], k);
+    }
+  }
+
+  lemma EndSessionStops(t: State, wall: nat, now: nat)
+    requires Good(t)
+    ensures !Runs(Items(EndSession(t, wall, now)), OpenKey())
+    ensures Runs(Items(t), OpenKey()) ==> !Runs(Items(EndSession(t, wall, now)), TimingKey())
+    ensures !Runs(Items(t), OpenKey()) ==> EndSession(t, wall, now) == t
+    ensures !Runs(Items(t), TimingKey()) ==> !Runs(Items(EndSession(t, wall, now)), TimingKey())
+    ensures Same(Items(t), Items(EndSession(t, wall, now)), RunningKey())
+  {
+    if SessionRow(Items(t)).Some? {
+      TimerKeys();
+      StopTaskStops(t, now);
+      assert Same(Items(t), Items(StopTask(t, now)), RunningKey());
+      CloseSessions(StopTask(t, now), wall, now);
+    }
+  }
+
+  lemma EntryEndsQuiet(s: seq<Item>, i: nat, wall: nat, k: string)
+    requires i <= |s| && TimerKey(k)
+    ensures AllQuiet(EntryEnds(s, i, wall), k)
+    decreases |s| - i
+  {
+    TimerKeys();
+    match RowWith(s, RunningKey(), "yes", i)
+    case None =>
+    case Some(j) => EntryEndsQuiet(s, j + 1, wall, k);
+  }
+
+  lemma EndEntriesStops(t: State, wall: nat)
+    requires Good(t)
+    ensures !Runs(Items(EndEntries(t, wall)), RunningKey())
+    ensures forall k :: TimerKey(k) && k != RunningKey() ==> Same(Items(t), Items(EndEntries(t, wall)), k)
+  {
+    if EntryRow(Items(t)).Some? {
+      var a := EntryEnds(Items(t), 0, wall);
+      HaltStops(t.doc, a, RunningKey());
+      forall k | TimerKey(k) && k != RunningKey() ensures Same(Items(t), Items(EndEntries(t, wall)), k) {
+        EntryEndsQuiet(Items(t), 0, wall, k);
+        AllSame(t.doc, a + [Halt(RunningKey())], k);
+      }
+    }
+  }
+
+  lemma TrackSame(t: State, id: nat, wall: nat, now: nat, k: string)
+    requires Good(t) && TimerKey(k) && k != RunningKey()
+    ensures Same(Items(t), Items(StartTracking(t, id, wall, now)), k)
+  {
+    TimerKeys();
+    EndEntriesStops(t, wall);
+    var s := Items(t);
+    var i := IndexOf(s, id);
+    if i < |s| {
+      var p := ProjectOf(s, i);
+      var t1 := EndEntries(t, wall);
+      var s1 := Items(t1);
+      var q := IndexOf(s1, s[p].id);
+      if q < |s1| {
+        var (r, give) := RefOf(s1, q, now);
+        var name := LineName(s1[q].text);
+        var fresh_ := NewId(t1);
+        var x := Item(fresh_ + 3, 0, EntryText(wall, None, name), "", false, false,
+                 [Pair(RunningKey(), "yes"), Pair(StartKey(), NatText(wall)), Pair(ProjectKey(), r), Pair(NameKey(), name),
+                  Pair(SeenKey(), NatText(now))]);
+        NoKey(x, k);
+        AllSame(t1.doc, give + [MakeHome(fresh_), Append(EntriesMark(), x)], k);
+      }
+    }
+  }
+
+  lemma BeginSame(t: State, wall: nat, now: nat, k: string)
+    requires Good(t) && TimerKey(k) && k != OpenKey()
+    ensures Same(Items(t), Items(StartSession(t, wall, now)), k)
+  {
+    TimerKeys();
+    var s := Items(t);
+    if SessionRow(s).None? {
+      var fresh_ := NewId(t);
+      var x := NewSession(s, fresh_ + 3, wall, now);
+      NoKey(x, k);
+      AllSame(t.doc, [MakeHome(fresh_), Append(SessionsMark(), x)], k);
+    }
+  }
+
+  lemma UnpinQuiet(s: seq<Item>, i: nat, k: string)
+    requires i <= |s| && TimerKey(k)
+    ensures AllQuiet(Unpin(s, i), k)
+    decreases |s| - i
+  {
+    TimerKeys();
+    if i < |s| { UnpinQuiet(s, i + 1, k); }
+  }
+
+  lemma WorkSame(t: State, list: nat, task: Option<nat>, now: nat, k: string)
+    requires Good(t) && TimerKey(k) && k != TimingKey()
+    ensures Same(Items(t), Items(StartTask(t, list, task, now)), k)
+  {
+    TimerKeys();
+    var s := Items(t);
+    var j := match task case Some(id) => IndexOf(s, id) case None => |s|;
+    FlushSame(t, now, k);
+    UnpinQuiet(s, 0, k);
+    var a := TaskTime(s, now) + if j == |s| then [] else Unpin(s, 0) + [PutKey(s[j].id, PinKey(), "yes")];
+    AllSame(t.doc, a, k);
+    AllSame(Record(t, a).doc, [Halt(TimingKey()), PutKey(list, TimingKey(), "yes"), PutKey(list, TimingSinceKey(), NatText(now)),
+                               PutKey(list, TimingSeenKey(), NatText(now))], k);
+  }
+
+  // Making mirrors agree with their originals neither starts nor stops anything.
+  lemma SyncSame(d: Doc, k: string)
+    requires Valid(d) && TimerKey(k)
+    ensures Same(d.items, Mirror.Sync(d).items, k)
+  {
+    TimerKeys();
+    var s, q := d.items, Mirror.Sync(d).items;
+    if Mirror.AnyMirror(s, 0, |s|) {
+      var os := Mirror.Originals(s, 0, []);
+      forall i | 0 <= i < |s| ensures Value(q[i], k) == Value(s[i], k) {
+        assert q[i] == Mirror.Synced1(s, os, i);
+      }
+    }
+  }
+
+  // What each command for the timers does to the timers.
+  ghost predicate Lower(s: seq<Item>, q: seq<Item>, c: Command)
+  {
+    var tracking, session, task := RunningKey(), OpenKey(), TimingKey();
+    match c
+    case Track(_, _) => Same(s, q, session) && Same(s, q, task)
+    case Begin(_) => Same(s, q, tracking) && Same(s, q, task)
+    case Work(_, _) => Same(s, q, tracking) && Same(s, q, session)
+    case Pause(_) => !Runs(q, tracking) && if Runs(s, tracking) then !Runs(q, session) && !Runs(q, task) else Same(s, q, session) && Same(s, q, task)
+    case Finish(_) => !Runs(q, session) && Same(s, q, tracking) && if Runs(s, session) then !Runs(q, task) else Same(s, q, task)
+    case Rest => !Runs(q, task) && Same(s, q, tracking) && Same(s, q, session)
+    case _ => true
+  }
+
+  lemma ApplyLower(t: State, c: Command, now: nat)
+    requires Good(t)
+    ensures Lower(Items(t), Items(Apply(t, c, now)), c)
+  {
+    TimerKeys();
+    match c
+    case Track(id, wall) => TrackSame(t, id, wall, now, OpenKey()); TrackSame(t, id, wall, now, TimingKey());
+    case Begin(wall) => BeginSame(t, wall, now, RunningKey()); BeginSame(t, wall, now, TimingKey());
+    case Work(list, task) => WorkSame(t, list, task, now, RunningKey()); WorkSame(t, list, task, now, OpenKey());
+    case Finish(wall) => EndSessionStops(t, wall, now);
+    case Rest => StopTaskStops(t, now);
+    case Pause(wall) =>
+      if EntryRow(Items(t)).Some? {
+        StopTaskStops(t, now);
+        var t1 := StopTask(t, now);
+        EndSessionStops(t1, wall, now);
+        var t2 := EndSession(t1, wall, now);
+        EndEntriesStops(t2, wall);
+        assert Same(Items(t2), Items(EndEntries(t2, wall)), OpenKey());
+        assert Same(Items(t2), Items(EndEntries(t2, wall)), TimingKey());
+      }
+    case _ =>
+  }
+
+  // Starting a timer starts and stops no other. Stopping one stops those below
+  // it (tracking, session, task) and none above it.
+  lemma StopsDownwards(t: State, c: Command, now: nat)
+    requires Good(t)
+    ensures Lower(Items(t), Items(Step(t, c, now)), c)
+  {
+    if c.Track? || c.Begin? || c.Work? || c.Pause? || c.Finish? || c.Rest? {
+      var c1 := Resolved(Items(t), c);
+      OnceLower(t, t, c1, now);
+      var f := Flush(t, now);
+      forall k | TimerKey(k) ensures Same(Items(t), Items(f), k) { FlushSame(t, now, k); }
+      OnceLower(t, f, c1, now);
+    }
+  }
+
+  lemma OnceLower(t: State, f: State, c: Command, now: nat)
+    requires Good(t) && Good(f) && !c.Tock? && !c.Edit? && !c.DropItem?
+    requires forall k :: TimerKey(k) ==> Same(Items(t), Items(f), k)
+    ensures Lower(Items(t), Items(Tidy(f, c, Apply(f, c, now))), c)
+  {
+    var r := Apply(f, c, now);
+    ApplyLower(f, c, now);
+    TidySame(f, c, r);
+    var q := Items(Tidy(f, c, r));
+    assert Same(Items(t), Items(f), RunningKey()) && Same(Items(t), Items(f), OpenKey()) && Same(Items(t), Items(f), TimingKey());
+    assert Same(Items(r), q, RunningKey()) && Same(Items(r), q, OpenKey()) && Same(Items(r), q, TimingKey());
+  }
+
+  // The time on tasks stops by itself after the last one is completed.
+  lemma StopsWhenDone(t: State, x: nat, y: nat, now: nat)
+    requires Good(t)
+    ensures var q := Items(Step(t, Edit(App.ToggleDone(x, y)), now)); Runs(q, TimingKey()) ==> Receiving(q).Some?
+  {
+    var c := Resolved(Items(t), Edit(App.ToggleDone(x, y)));
+    var once := Tidy(t, c, Apply(t, c, now));
+    var f := Flush(t, now);
+    var r := if MovesOn(Items(t), Items(once), now) then Tidy(f, c, Apply(f, c, now)) else once;
+    if TimingRow(Items(r)).Some? && Receiving(Items(r)).None? {
+      StopTaskStops(r, now);
+      TidySame(r, Rest, StopTask(r, now));
+      assert Same(Items(StopTask(r, now)), Items(Tidy(r, Rest, StopTask(r, now))), TimingKey());
+    }
+  }
+
+  lemma TidySame(t: State, c: Command, r: State)
+    requires Good(t) && Good(r) && !c.Tock? && !c.Edit? && !c.DropItem?
+    ensures forall k :: TimerKey(k) ==> Same(Items(r), Items(Tidy(t, c, r)), k)
+  {
+    forall k | TimerKey(k) ensures Same(Items(r), Items(Tidy(t, c, r)), k) { SyncSame(r.doc, k); }
   }
 
   // ----- Colours, beeps and texts -----
@@ -1140,7 +1771,7 @@ module Timer {
       var active := ActiveIn(s, l);
       var gets := ReceivingRow(Items(t));
       var names := SessionNames(Items(t), 0);
-      var elapsed := Elapsed(Items(t), now);
+      var elapsed := TaskElapsed(Items(t), now);
       seq(|on|, k requires 0 <= k < |on| => TaskRowAt(t, s, l, active, gets, names, elapsed, on[k]))
   }
 
@@ -1153,7 +1784,7 @@ module Timer {
     case (Some(l), Some(k)) =>
       var v := Mirror.Stand(s, l);
       var up := Ancestors(s, k) + [k];
-      var elapsed := Elapsed(s, now);
+      var elapsed := TaskElapsed(s, now);
       seq(|up|, i requires 0 <= i < |up| => TaskRowAt(t, v, l, Some(k), Some(k), [], elapsed, up[i]))
     case _ => []
   }
@@ -1164,11 +1795,11 @@ module Timer {
     tracking: Option<Span>,      // the running entry
     here: bool,                  // whether it is for the project of the page
     session: Option<SessionInfo>,
-    sessionList: Option<Item>,
+    timing: Option<Item>,        // the timed list whose tasks receive time
     task: Option<Item>,          // the task that receives time, or would
     taskMs: nat,
-    canStart: bool,
-    length: nat,
+    canStart: bool,              // whether the page's list has a task to start
+    length: nat,                 // the length for new sessions
     allotted: nat,               // the minutes for that task
     leaves: nat,                 // open leaf tasks on the page's list
     minutes: nat,                // and the time for them
@@ -1183,7 +1814,7 @@ module Timer {
     var s := Items(t);
     var x := s[i];
     SessionInfo(x.id, x.text, Amount(x, StartKey()), if Flag(x, OpenKey()) then None else Some(Amount(x, EndKey())),
-                Amount(x, SpentKey()) + (if Flag(x, OpenKey()) then Elapsed1(x, LastSeen(s), now) else 0),
+                Amount(x, SpentKey()) + (if Flag(x, OpenKey()) then SessionElapsed(x, now) else 0),
                 Amount(x, PlannedKey()), |Words(Value(x, LogKey()))|, TasksOf(s, x))
   }
 
@@ -1198,7 +1829,8 @@ module Timer {
     var list := PageList(t);
     var entry := EntryRow(s);
     var session := SessionRow(s);
-    var from := if session.Some? then SessionList(s) else list;
+    var timing := TimingRow(s);
+    var from := if timing.Some? then timing else list;
     var v := match list case None => s case Some(l) => Mirror.Stand(s, l);
     var task := match from
       case None => None
@@ -1211,11 +1843,11 @@ module Timer {
         case (Some(e), Some(p)) => Value(s[p], RefKey()) != "" && Value(s[e], ProjectKey()) == Value(s[p], RefKey())
         case _ => false,
       match session case None => None case Some(i) => Some(InfoOf(t, now, i)),
-      match SessionList(s) case None => None case Some(l) => Some(s[l]),
+      match timing case None => None case Some(l) => Some(s[l]),
       task,
-      match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then Elapsed(s, now) else 0),
-      match list case None => false case Some(l) => CanStart(s, l),
-      match list case None => DefaultLength() case Some(l) => LengthOf(s[l]),
+      match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then TaskElapsed(s, now) else 0),
+      match list case None => false case Some(l) => ActiveIn(v, l).Some?,
+      SessionLength(s),
       match task case None => MinutesPerTask() case Some(x) => Allotted(x),
       match list case None => 0 case Some(l) => OpenLeaves(v, l + 1, End(s, l)),
       match list case None => 0 case Some(l) => OpenMinutes(v, l + 1, End(s, l)),

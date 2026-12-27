@@ -1024,7 +1024,7 @@ function showHelp() {
     ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
     ['Highlight', keys('Ctrl+Shift+H', '⌘⇧H')], ['Link', keys('Ctrl+K', '⌘K')], ['Tag, person', '#, @'],
     ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
-    ['Track time, or pause', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
+    ['Track time, or stop', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]
   ask('Keyboard shortcuts', el('dl', {}, ...list.flatMap(([a, b]) => [el('dt', { textContent: a }), el('dd', { textContent: b })])), [['Close', null, true]])
@@ -1498,13 +1498,13 @@ function editStart() {
   const check = () => {
     const from = chosen(), p = from === null ? null : core.planStart(state, from, wall())
     const bad = !p ? 'Choose a day and a time.' : p.future ? 'That is in the future.'
-      : p.session !== null ? `A session is open since ${when(p.session)}, so tracking cannot begin after it.` : ''
+      : ''
     $('dialog').querySelector('.main').disabled = !!bad
     if (bad) hint.replaceChildren(bad)
     else if (p.clash) {
       const { name, start, end } = p.clash
       hint.replaceChildren(`${name || 'Another entry'} was tracked from ${when(start)} to ${when(end)}. The time in both counts twice in the report. `)
-      if (end <= wall() && core.planStart(state, Math.floor(end / 60) * 60, wall()).session === null) {
+      if (end <= wall()) {
         hint.append(el('button', { type: 'button', className: 'link', textContent: `Begin at ${when(end)}`, onclick: () => {
           day.value = core.dayText(end)
           time.value = core.clockText(end)
@@ -1530,12 +1530,13 @@ function editStart() {
 
 // What is being timed is in the outline, with the moments when it began and
 // when the page was last open. The page only notes that time passes. Tracking
-// goes on while the page is closed or the computer sleeps, but a session ends.
+// goes on while the page is closed or the computer sleeps, but a session and
+// the time on a task end.
 // After a long time the person can choose to leave that time out.
 const AWAY = 5 * 60000
 const CLOSED = 60000
 
-/** Notes that time passes. A session ends if the page was last open longer ago than `gap`. */
+/** Notes that time passes. A session and the time on a task end if the page was last open longer ago than `gap`. */
 function pass(gap) {
   const now = Date.now(), seen = core.lastSeen(state)
   const next = core.step(state, core.timing.tock(gap, wall(now)), now)
@@ -1551,9 +1552,6 @@ function pass(gap) {
 function beat() {
   if (store.owner) pass(AWAY)
   pane.tick()
-  const { tracking, session } = pane.now()
-  // The running entry was deleted, or its text was changed to a finished one.
-  if (store.owner && session && !tracking) run(core.timing.finish(wall()), { focus: false })
 }
 
 function wasAway(since) {

@@ -157,7 +157,7 @@ test('a mirror in a timed list is one task, and its time is on the original', ()
   s = core.step(s, cmd.zoomTo(id(s, 'List')))
   assert.equal(core.panel(s, wall).leaves, 2)
   s = core.step(s, timing.track(core.zoomOf(s), wall), 0)
-  s = core.step(s, timing.begin(core.zoomOf(s), wall), 0)
+  s = core.step(core.step(s, timing.begin(wall), 0), timing.work(core.zoomOf(s)), 0)
   for (let t = 1; t <= 5; t++) s = core.step(s, timing.tock(5 * MIN, wall + t * 60), t * MIN)
   const paint = core.panel(s, wall + 300, 5 * MIN).task
   assert.equal(paint.name, 'Paint')

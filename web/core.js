@@ -119,8 +119,8 @@ const T = Timer.Command
 export const timing = {
   toggleTimed: id => T.create_ToggleTimed(ident(id)),
   toggleSingle: id => T.create_ToggleSingle(ident(id)),
-  togglePin: id => T.create_TogglePin(ident(id)),
-  setLength: (id, minutes) => T.create_SetLength(ident(id), num(minutes)),
+  /** The length of sessions. */
+  setLength: minutes => T.create_SetLength(num(minutes)),
   /** The time spent on an item in all, and the minutes that it is meant to take (0 for the usual ones). */
   setTime: (id, ms) => T.create_SetTime(ident(id), num(ms)),
   setAllotted: (id, minutes) => T.create_SetAllotted(ident(id), num(minutes)),
@@ -132,11 +132,15 @@ export const timing = {
   pause: wall => T.create_Pause(num(wall)),
   /** Lets the running entry begin at another minute. */
   startAt: (from, wall) => T.create_StartAt(num(from), num(wall)),
-  begin: (id, wall) => T.create_Begin(ident(id), num(wall)),
+  /** A session begins and ends. */
+  begin: wall => T.create_Begin(num(wall)),
   finish: wall => T.create_Finish(num(wall)),
+  /** Time goes to a task of a list, or to the next one, until `rest`. */
+  work: (list, task = null) => T.create_Work(ident(list), task === null ? Base.Option.create_None() : Base.Option.create_Some(ident(task))),
+  rest: () => T.create_Rest(),
   interrupt: () => T.create_Break(),
   uninterrupt: () => T.create_Unbreak(),
-  /** Time passes. A session ends if the page was not open for longer than `gap`. */
+  /** Time passes. A session and the time on a task end if the page was not open for longer than `gap`. */
   tock: (gap, wall) => T.create_Tock(num(gap), num(wall)),
   /** Notes in the outline that the page is open now. */
   here: () => T.create_Here(),
@@ -161,7 +165,7 @@ export const load = text => { const a = option(api.Load(toDafny(text))); return 
 /** The state for the items of the log. */
 export const fromItems = items => clock.Start(api.FromItems(items))
 export const save = state => fromDafny(api.Save(state))
-/** When the page was last open while time was tracked, or null. */
+/** When the page was last open while a timer was running, or null. */
 export const lastSeen = state => option(clock.LastSeen(state.dtor_doc.dtor_items))?.toNumber() ?? null
 /** Takes over the time that older versions kept outside of the outline. */
 export const takeOver = (state, last, pending) => clock.TakeOver(state, num(last), num(pending))
@@ -308,7 +312,7 @@ export function panel(state, wall, now = Date.now()) {
   return {
     project: itemOrNull(p.dtor_project), list: itemOrNull(p.dtor_list),
     tracking: span && { name: fromDafny(span.dtor_name), start: span.dtor_start.toNumber(), seconds: span.dtor_end.minus(span.dtor_start).toNumber() },
-    here: p.dtor_here, session: s && session(s), sessionList: itemOrNull(p.dtor_sessionList),
+    here: p.dtor_here, session: s && session(s), timing: itemOrNull(p.dtor_timing),
     task: itemOrNull(p.dtor_task), taskMs: p.dtor_taskMs.toNumber(), canStart: p.dtor_canStart,
     length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), minutes: p.dtor_minutes.toNumber(), allotted: p.dtor_allotted.toNumber(), allDone: p.dtor_allDone,
   }
@@ -317,7 +321,7 @@ export function panel(state, wall, now = Date.now()) {
 export function planStart(state, from, wall) {
   const p = clock.PlanStart(state.dtor_doc.dtor_items, num(from), num(wall)), c = option(p.dtor_clash)
   return {
-    start: p.dtor_start.toNumber(), future: p.dtor_future, session: option(p.dtor_session)?.toNumber() ?? null,
+    start: p.dtor_start.toNumber(), future: p.dtor_future,
     clash: c && { name: fromDafny(c.dtor_name), start: c.dtor_start.toNumber(), end: c.dtor_end.toNumber() },
   }
 }

@@ -150,24 +150,41 @@ test('entries across midnight, typed by hand, and saved in a backup', () => {
 test('random commands for time tracking', () => {
   let seed = 7
   const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
-  let started = 0, began = null, checked = 0
+  let started = 0, timed = 0, began = null, checked = 0
   let s = paste('A\n\tB\n\t\tc\n\t\td\n\t\t\te\n\t\t\tf\n\t\tg\nH\n\ti'), now = 1000
   const known = new Set()
   const wall = () => 1797336000 + Math.floor(now / 1000)
   for (let i = 0; i < 1200; i++) {
     now += rnd(20000)
+    // The page notes that it is open more often than this.
+    if (i % 5 === 0) s = core.step(s, core.timing.tock(300000, wall()), now)
     const T = core.timing, page = core.panel(s, wall(), now)
     const id = rnd(9) ? core.view(s).rows[rnd(core.view(s).rows.length)]?.id ?? 0 : rnd(core.count(s))
     const list = page.list?.id ?? id
-    const all = [T.toggleTimed(id), T.toggleSingle(id), T.togglePin(id), T.setLength(id, rnd(700)), T.track(id, wall()), T.begin(list, wall()),
-      T.track(list, wall()), T.begin(list, wall()), T.interrupt(), T.uninterrupt(), T.tock(300000, wall()), T.tock(300000, wall()), T.here(), cmd.toggleDone(id, id), cmd.undo(), cmd.redo(),
+    const all = [T.toggleTimed(id), T.toggleSingle(id), T.work(list, id), T.setLength(rnd(700)), T.track(id, wall()), T.begin(wall()),
+      T.track(list, wall()), T.work(list), rnd(3) ? T.work(list) : T.rest(), T.interrupt(), T.uninterrupt(), T.tock(300000, wall()), T.tock(300000, wall()), T.here(), cmd.toggleDone(id, id), cmd.undo(), cmd.redo(),
       cmd.zoomTo(id), rnd(3) ? T.tock(300000, wall()) : cmd.zoomTo(null), cmd.duplicate(id, id), cmd.indent(id, id), cmd.enter(id, 1, 1),
       rnd(5) ? T.tock(300000, wall()) : T.pause(wall()), rnd(5) ? T.tock(300000, wall()) : T.finish(wall()), rnd(9) ? T.tock(300000, wall()) : cmd.delete(id, id)]
-    // Most of the time there is a session.
-    const start = [T.toggleTimed(id), cmd.zoomTo(id), T.track(list, wall()), T.begin(list, wall())]
-    s = core.step(s, page.session || !rnd(4) ? all[rnd(all.length)] : page.canStart ? start[3] : page.list ? start[2] : start[rnd(2)], now)
+    // Most of the time there are a session and a task.
+    const c = !rnd(4) ? all[rnd(all.length)] : !page.session ? T.begin(wall()) : page.timing ? all[rnd(all.length)]
+      : page.canStart ? T.work(list) : page.list ? cmd.toggleDone(id, id) : [T.toggleTimed(id), cmd.zoomTo(id)][rnd(2)]
+    const before = s, total = () => [...s.dtor_doc.dtor_items].reduce((n, x) => n + Number([...x.dtor_meta].filter(m => core.fromDafny(m.dtor_key) === 'own-ms').map(m => core.fromDafny(m.dtor_value))[0] ?? 0), 0)
+    const had = total()
+    s = core.step(s, c, now)
     const p = core.panel(s, wall(), now)
-    if (p.session && !page.session) { started++; assert.ok(p.tracking, 'a session needs tracking') }
+    if (p.session && !page.session) started++
+    if (p.timing && !page.timing) timed++
+    // Starting a timer starts no other, and stopping one stops those below it.
+    const on = x => [!!x.tracking, !!x.session, !!x.timing]
+    if (c.is_Track) assert.deepEqual(on(p).slice(1), on(page).slice(1))
+    if (c.is_Begin) assert.deepEqual(on(p), [!!page.tracking, true, !!page.timing])
+    if (c.is_Work) assert.deepEqual(on(p).slice(0, 2), on(page).slice(0, 2))
+    if (c.is_Pause) assert.deepEqual(on(p), page.tracking ? [false, false, false] : on(page))
+    if (c.is_Finish) assert.deepEqual(on(p), [!!page.tracking, false, !page.session && !!page.timing])
+    if (c.is_Rest) assert.deepEqual(on(p), [!!page.tracking, !!page.session, false])
+    if (c.is_ToggleDone && p.timing) assert.ok(p.task, 'time goes to a task that is open')
+    // Without a task, no time is added to any.
+    if (!page.timing && s !== before && c.is_Tock) assert.equal(total(), had)
     // Whatever happens in between, a session has the time since it began.
     if (p.session && p.session.id !== page.session?.id && !known.has(p.session.id)) { began = now; known.add(p.session.id) }
     if (p.session) { checked++; assert.equal(p.session.spent, now - began) }
@@ -177,7 +194,7 @@ test('random commands for time tracking', () => {
       assert.equal(core.save(core.load(text)), text)
     }
   }
-  assert.ok(started > 3, `${started} sessions`)
+  assert.ok(started > 3 && timed > 3, `${started} sessions, ${timed} times on tasks`)
   assert.ok(checked > 200, `${checked} checks`)
 })
 
@@ -272,7 +289,7 @@ test('the time of a task by hand', () => {
   s = core.step(s, timing.setAllotted(c, 45), now)
   assert.deepEqual([core.panel(s, wall, now).minutes, row(c).estimate, row(b).estimate, row(a).leaf], [55, 45, 10, false])
   s = core.step(s, timing.track(list, wall), now)
-  s = core.step(s, timing.begin(list, wall), now)
+  s = core.step(core.step(s, timing.begin(wall), now), timing.work(list), now)
   now = MIN
   assert.equal(row(b).ms, MIN)
   // Time that was counted but not written yet is replaced, and stays in the session.
@@ -298,7 +315,7 @@ test('what is being timed is kept in the outline', () => {
   const go = c => { s = core.step(s, c, now) }
   const row = id => core.taskRows(s, now).find(r => r.id === id)
   const spent = () => core.panel(s, wall(now), now).session?.spent
-  go(timing.toggleTimed(list)); go(cmd.zoomTo(list)); go(timing.track(list, wall(now))); go(timing.begin(list, wall(now)))
+  go(timing.toggleTimed(list)); go(cmd.zoomTo(list)); go(timing.track(list, wall(now))); go(timing.begin(wall(now))); go(timing.work(list))
 
   // Nothing changes while time passes, except a note once a minute.
   let writes = 0, texts = new Set()
@@ -306,10 +323,10 @@ test('what is being timed is kept in the outline', () => {
     now += 1000
     const before = s
     go(timing.tock(GAP, wall(now)))
-    if (s !== before) { writes++; texts.add(core.save(s).replace(/ _meta-own-seen="\d+"/, '')) }
+    if (s !== before) { writes++; texts.add(core.save(s).replace(/ _meta-own-(timing-)?seen="\d+"/g, '')) }
   }
   assert.deepEqual([writes, texts.size, spent(), row(a).ms], [10, 1, 10 * MIN, 10 * MIN])
-  assert.equal(core.save(s).match(/own-seen/g).length, 1)
+  assert.equal(core.save(s).match(/own-(timing-)?seen/g).length, 3)
 
   // Everything is there after loading, as if nothing had happened.
   now += 30000
@@ -324,16 +341,18 @@ test('what is being timed is kept in the outline', () => {
   assert.deepEqual([row(ids[0]).ms, row(ids[1]).ms, spent()], [10.5 * MIN, MIN, 11.5 * MIN])
   go(timing.tock(GAP, wall(now)))
 
-  // Asleep for hours: the session ends when the page was last open.
+  // Asleep for hours: the session and the time on the task end when the page was last open.
   const text = core.save(s), left = now
   now += 180 * MIN
   assert.equal(spent(), 11.5 * MIN)
   go(timing.tock(GAP, wall(now)))
   assert.equal(spent(), undefined)
   assert.ok(core.panel(s, wall(now), now).tracking)
+  assert.equal(core.panel(s, wall(now), now).timing, null)
+  assert.equal(row(ids[0]).ms, 10.5 * MIN)
   const [done] = core.sessions(s, now)
   assert.deepEqual([done.spent, done.end], [11.5 * MIN, wall(left)])
-  assert.doesNotMatch(core.save(s), /own-since/)
+  assert.doesNotMatch(core.save(s), /own-(timing-)?since/)
 
   // The clock was set back: what was counted stays, and counting goes on.
   s = core.load(text)
@@ -343,19 +362,100 @@ test('what is being timed is kept in the outline', () => {
   assert.equal(spent(), 12.5 * MIN)
 })
 
-test('a timer from an older version goes on', () => {
+/** The outline as version 0.4 stored it: a session had a list, and its time went to the tasks. */
+const older = (text, list) => text.replace(/ _meta-own-timing(-\w+)?="\w+"/g, '')
+  .replace(/( _meta-own-open="yes")(.*?) _meta-own-seen="\d+"/, `$1 _meta-own-list="${list}"$2`)
+
+test('a session from an older version becomes a session and the time on a task', () => {
   const { timing } = core, MIN = 60000, now = 1.7e12, wall = 1797336000
-  let s = paste('List\n  a')
-  const list = core.view(s).rows[0].id
-  for (const c of [timing.toggleTimed(list), timing.track(list, wall), timing.begin(list, wall)]) s = core.step(s, c, now)
-  const old = core.save(s).replace(/ _meta-own-(since|seen)="\d+"/g, '')
-  assert.notEqual(old, core.save(s))
-  s = core.takeOver(core.load(old), now + 3 * MIN, 20000)
+  let s = paste('List\n  a\n  b')
+  const [list, , b] = core.view(s).rows.map(r => r.id)
+  for (const c of [timing.toggleTimed(list), cmd.zoomTo(list), timing.track(list, wall), timing.begin(wall), timing.work(list, b)]) s = core.step(s, c, now)
+  const ref = core.save(s).match(/own-ref="(\d+)"[^>]*text="List"|text="List"[^>]*own-ref="(\d+)"/)
+  const old = older(core.save(s), ref[1] ?? ref[2])
+  assert.match(old, /own-list/)
+  assert.doesNotMatch(old, /own-timing/)
+  for (const [away, on] of [[30000, true], [3 * MIN, false]]) {
+    const at = now + away
+    s = core.step(core.load(old), timing.tock(MIN, wall + away / 1000), at)
+    const p = core.panel(s, wall + away / 1000, at)
+    assert.deepEqual([!!p.tracking, !!p.session, !!p.timing], [true, on, on])
+    assert.doesNotMatch(core.save(s), /own-list/)
+    if (on) {
+      assert.deepEqual([p.session.spent, p.task.name, p.taskMs], [30000, 'b', 30000])
+      const later = core.panel(s, wall + 60, now + MIN)
+      assert.deepEqual([later.session.spent, later.taskMs], [MIN, MIN])
+    } else assert.equal(core.sessions(s, at)[0].spent, 0)
+  }
+  // Even older ones kept the last seconds outside of the outline.
+  s = core.takeOver(core.load(old.replace(/ _meta-own-(since|seen)="\d+"/g, '')), now + 3 * MIN, 20000)
   const at = now + 3 * MIN + 5000
   s = core.step(s, timing.tock(MIN, wall + 185), at)
-  assert.equal(core.panel(s, wall + 185, at).session.spent, 25000)
+  assert.deepEqual([core.panel(s, wall + 185, at).session.spent, core.panel(s, wall + 185, at).taskMs], [25000, 25000])
   // It is taken over once.
   assert.equal(core.save(core.takeOver(s, now, 1000)), core.save(s))
+})
+
+test('three timers that do not need each other', () => {
+  const { timing } = core, MIN = 60000, wall = 1797336000
+  let now = 0
+  let s = paste('Garden\n  Spring\n    dig\n    water\nHouse\n  Paint\n    walls\n    doors')
+  const id = name => core.view(core.step(s, cmd.zoomTo(null))).rows.find(r => core.fromDafny(r.text) === name).id
+  const go = c => { s = core.step(s, c, now) }
+  const panel = () => core.panel(s, wall + now / 1000, now)
+  const on = () => { const p = panel(); return [!!p.tracking, !!p.session, !!p.timing] }
+  const ms = name => core.taskRows(core.step(s, cmd.zoomTo(id(name === 'dig' || name === 'water' ? 'Spring' : 'Paint'))), now).find(r => r.id === id(name)).ms
+  go(timing.toggleTimed(id('Spring'))); go(timing.toggleTimed(id('Paint')))
+  // Only a task.
+  go(timing.work(id('Spring')))
+  assert.deepEqual(on(), [false, false, true])
+  now += MIN
+  assert.equal(panel().taskMs, MIN)
+  // Completed without a session, so it belongs to none, also not to a later one.
+  go(cmd.toggleDone(id('dig'), id('dig')))
+  assert.equal(panel().task.name, 'water')
+  go(timing.setLength(25))
+  go(timing.begin(wall + 60))
+  assert.deepEqual(on(), [false, true, true])
+  assert.deepEqual([panel().session.planned, panel().session.tasks], [25 * MIN, 0])
+  now += MIN
+  // A task of another list, which counts for the session as well.
+  go(timing.work(id('Paint'), id('doors')))
+  now += MIN
+  assert.deepEqual([ms('water'), ms('doors'), ms('walls'), panel().session.spent], [MIN, MIN, 0, 2 * MIN])
+  go(cmd.toggleDone(id('doors'), id('doors')))
+  go(cmd.toggleDone(id('water'), id('water')))
+  assert.deepEqual([panel().session.tasks, panel().task.name], [2, 'walls'])
+  // After the last task the time on tasks stops, and the session goes on.
+  go(cmd.toggleDone(id('walls'), id('walls')))
+  assert.deepEqual(on(), [false, true, false])
+  go(cmd.toggleDone(id('walls'), id('walls')))
+  // Tracking and changing the project leaves the others alone.
+  go(timing.work(id('Paint')))
+  go(timing.track(id('House'), wall + 180)); go(timing.track(id('Garden'), wall + 180))
+  assert.deepEqual(on(), [true, true, true])
+  go(timing.rest())
+  assert.deepEqual(on(), [true, true, false])
+  go(timing.work(id('Paint')))
+  go(timing.finish(wall + 180))
+  assert.deepEqual(on(), [true, false, false])
+  assert.equal(core.sessions(s, now)[0].tasks, 2)
+  go(timing.begin(wall + 180)); go(timing.work(id('Paint')))
+  go(timing.pause(wall + 200))
+  assert.deepEqual(on(), [false, false, false])
+  // What is not a timed list any more has no time.
+  go(timing.work(id('Paint'))); go(timing.toggleTimed(id('Paint')))
+  assert.deepEqual(on(), [false, false, false])
+})
+
+test('the length of sessions is taken over from the lists', () => {
+  const { timing } = core
+  const s = paste('List\n  a')
+  const list = core.view(s).rows[0].id
+  const old = core.load(core.save(core.step(s, timing.toggleTimed(list))).replace('_meta-timed="yes"', '_meta-timed="yes" _meta-length="25"'))
+  assert.equal(core.panel(old, 0, 0).length, 25)
+  assert.equal(core.panel(core.step(old, timing.setLength(40)), 0, 0).length, 40)
+  assert.equal(core.panel(s, 0, 0).length, 60)
 })
 
 test('the start of tracking can be changed', () => {
@@ -370,8 +470,8 @@ test('the start of tracking can be changed', () => {
   go(timing.pause(noon - H + 30), noon - H + 30)
   go(timing.track(house, noon), noon)
   // Free time before it, and the exact second where the other entry ended.
-  assert.deepEqual(core.planStart(s, noon - H / 2, noon), { start: noon - H / 2, future: false, session: null, clash: null })
-  assert.deepEqual(core.planStart(s, noon - H, noon), { start: noon - H + 30, future: false, session: null, clash: null })
+  assert.deepEqual(core.planStart(s, noon - H / 2, noon), { start: noon - H / 2, future: false, clash: null })
+  assert.deepEqual(core.planStart(s, noon - H, noon), { start: noon - H + 30, future: false, clash: null })
   assert.deepEqual(core.planStart(s, noon - H - 60, noon).clash, { name: 'Garden', start: noon - 2 * H, end: noon - H + 30 })
   assert.equal(core.planStart(s, noon + 60, noon).future, true)
   go(timing.startAt(noon - H, noon), noon)
@@ -382,13 +482,10 @@ test('the start of tracking can be changed', () => {
   assert.deepEqual(core.report(s, 'Yesterday', noon), [{ name: 'House', seconds: H }])
   go(timing.startAt(noon + H, noon), noon)
   assert.equal(start(noon), noon)
-  // Not after the start of the open session, whose time stays the same.
-  go(cmd.zoomTo(house), noon)
-  go(timing.toggleTimed(house), noon)
-  go(timing.begin(house, noon + 600), noon + 600)
-  assert.equal(core.planStart(s, noon + 660, noon + 900).session, noon + 600)
+  // A session does not mind, and its time stays the same.
+  go(timing.begin(noon + 600), noon + 600)
   go(timing.startAt(noon + 660, noon + 900), noon + 900)
-  assert.equal(start(noon + 900), noon + 600)
+  assert.equal(start(noon + 900), noon + 660)
   go(timing.startAt(noon - 60, noon + 900), noon + 900)
   assert.equal(core.panel(s, noon + 900, (noon + 900) * 1000).session.spent, 300000)
   // What was changed is what is written at the end.
