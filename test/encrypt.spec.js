@@ -10,12 +10,13 @@ const menu = async (page, name) => { await page.locator('#more').click(); await 
 const saved = page => expect(page.locator('#drive')).toHaveAttribute('data-mark', 'check', { timeout: 15000 })
 const saveNow = async page => { await page.locator('#drive').click(); await press(page, 'Save now') }
 
-let drive, devices
-test.beforeEach(({}) => { drive = makeDrive(); devices = [] })
-/** Every device has one outline in its list: the old folder is not another one. */
+let drive, devices, outlinesHere
+test.beforeEach(({}) => { drive = makeDrive(); devices = []; outlinesHere = 1 })
+/** Every device has one outline in its list, if the test made no other: the old
+    folder is not another one. */
 const single = async () => {
   for (const c of devices) for (const page of c.pages()) {
-    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('bulletproof.outlines')).length)).toBe(1)
+    expect(await page.evaluate(() => JSON.parse(localStorage.getItem('bulletproof.outlines')).length)).toBe(outlinesHere)
   }
 }
 test.afterEach(async () => { await single(); for (const c of devices) await c.close() })
@@ -291,4 +292,205 @@ test('changing the password, and turning encryption off', async ({ browser }) =>
   await saved(two)
   await saveNow(page)
   await shows(page, ['secret one', 'secret two?'])
+})
+
+// ----- Passkeys, from the simulated device of Chrome -----
+
+/** Gives the page a device that can have passkeys. `can` tells whether they give
+    a secret. */
+async function touch(page, can = true) {
+  const cdp = await page.context().newCDPSession(page)
+  await cdp.send('WebAuthn.enable')
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', ctap2Version: 'ctap2_1', transport: 'internal', hasResidentKey: true, hasUserVerification: true, hasPrf: can, isUserVerified: true, automaticPresenceSimulation: true,
+  } })
+  return {
+    count: async () => (await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials.length,
+    /** Whether the finger is the right one. */
+    verify: isUserVerified => cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified }),
+  }
+}
+const isLocked = (page, name = 'My outline') => expect(page.getByRole('heading', { name: `“${name}” is locked` })).toBeVisible()
+async function addPasskey(page) {
+  await press(page, 'Make a passkey')
+  await press(page, 'Try the passkey')
+  await expect(page.getByRole('heading', { name: 'The passkey works' })).toBeVisible({ timeout: 15000 })
+  await press(page, 'Close')
+}
+/** Encrypts the outline and adds a passkey, as the app offers it. */
+async function withPasskey(browser) {
+  const page = await begin(browser), finger = await touch(page)
+  const code = await prepare(page)
+  await press(page, 'Encrypt now')
+  await expect(page.getByRole('heading', { name: 'This outline is encrypted' })).toBeVisible({ timeout: 20000 })
+  await press(page, 'Use a passkey next time')
+  await addPasskey(page)
+  await saved(page)
+  return { page, finger, code }
+}
+
+test('a passkey opens the outline, also without a connection', async ({ browser }) => {
+  const { page, finger } = await withPasskey(browser)
+  expect(await finger.count()).toBe(1)
+  expect(drive.all.filter(f => f.name.startsWith('keys')).map(f => f.name)).toEqual(['keys 2.json'])
+  await menu(page, 'Lock')
+  await isLocked(page)
+  await expect(page.getByLabel('Password or recovery code')).toBeHidden()
+
+  drive.broken = (q, act, fail, route) => route.abort()
+  await press(page, 'Unlock with a passkey')
+  await shows(page, ['secret one', 'secret two'])
+  drive.broken = null
+  await saveNow(page)
+  await saved(page)
+
+  // The wrong finger, and then the password.
+  await menu(page, 'Lock')
+  await isLocked(page)
+  await finger.verify(false)
+  await press(page, 'Unlock with a passkey')
+  await expect(page.getByRole('alert')).toContainText('No passkey was used')
+  await unlock(page, PASSWORD)
+  await shows(page, ['secret one', 'secret two'])
+  await saved(page)
+  await expect(page.locator('#notices')).not.toContainText('next time')
+})
+
+test('a browser that has nothing of the outline opens it with a passkey', async ({ browser }) => {
+  const { page } = await withPasskey(browser)
+  await page.goto('/LICENSE.txt')
+  await page.evaluate(async () => {
+    localStorage.clear()
+    sessionStorage.clear()
+    for (const { name } of await indexedDB.databases()) await new Promise(yes => { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = yes })
+  })
+  await page.goto('/')
+  await connect(page)
+  await press(page, 'Unlock')
+  await press(page, 'Unlock with a passkey')
+  await shows(page, ['secret one', 'secret two'])
+  await saved(page)
+  expect(onDrive()).not.toContain('secret')
+})
+
+test('one touch opens two outlines', async ({ browser }) => {
+  const { page, finger } = await withPasskey(browser)
+  await page.evaluate(async () => {
+    const { newOutline } = await import('/sync.js'), { outlines } = await import('/outlines.js')
+    outlines.open(await newOutline('Second', 'someone@example.com'))
+  })
+  await page.reload()
+  await expect(page.locator('#crumbs')).toContainText('Second')
+  await page.keyboard.type('secret three')
+  await saved(page)
+  await prepare(page)
+  await press(page, 'Encrypt now')
+  await press(page, 'Use a passkey next time')
+  await press(page, 'Use one that I have')
+  await expect(page.getByRole('heading', { name: 'The passkey works' })).toBeVisible({ timeout: 15000 })
+  await press(page, 'Close')
+  expect(await finger.count()).toBe(1)
+  await saved(page)
+  await menu(page, 'Lock')
+  await isLocked(page, 'Second')
+  await press(page, 'Unlock with a passkey')
+  await shows(page, ['secret three'])
+  await page.evaluate(async () => (await import('/outlines.js')).outlines.open((await import('/outlines.js')).outlines.all[0].id))
+  await page.reload()
+  await shows(page, ['secret one', 'secret two'])
+  outlinesHere = 2
+})
+
+test('a passkey that gives no secret is not used', async ({ browser }) => {
+  const page = await begin(browser)
+  await touch(page, false)
+  await encrypt(page)
+  await saved(page)
+  await menu(page, 'Passkeys…')
+  await page.getByLabel('Password or recovery code').fill(PASSWORD)
+  await press(page, 'Go on')
+  await press(page, 'Make a passkey')
+  await expect(page.locator('dialog')).toContainText('cannot open an outline')
+  await press(page, 'Close')
+  expect(drive.all.filter(f => f.name.startsWith('keys')).map(f => f.name)).toEqual(['keys 1.json'])
+  await menu(page, 'Lock')
+  await unlock(page, PASSWORD)
+  await shows(page, ['secret one', 'secret two'])
+  // Typing the password offers a passkey.
+  await saved(page)
+  await expect(page.locator('#notices')).toContainText('next time?')
+  await press(page, 'Not now')
+  await expect(page.locator('#notices')).not.toContainText('next time?')
+})
+
+test('a passkey sets a new password, and can be removed', async ({ browser }) => {
+  const { page, code } = await withPasskey(browser)
+  await menu(page, 'Change password…')
+  await press(page, 'Go on with a passkey')
+  await page.getByLabel('New password').fill(NEXT)
+  await page.getByLabel('The same again').fill(NEXT)
+  await press(page, 'Change')
+  await expect(page.getByRole('heading', { name: 'The password is changed' })).toBeVisible({ timeout: 15000 })
+  await press(page, 'Close')
+  await menu(page, 'Lock')
+  await press(page, 'Unlock with a passkey')
+  await shows(page, ['secret one', 'secret two'])
+  await saved(page)
+
+  await menu(page, 'Passkeys…')
+  await page.getByRole('button', { name: /^Remove: Added on/ }).click()
+  await press(page, 'Remove')
+  await expect(page.getByRole('heading', { name: 'The passkey is removed' })).toBeVisible({ timeout: 15000 })
+  await press(page, 'Close')
+  await menu(page, 'Lock')
+  await isLocked(page)
+  await expect(page.getByRole('button', { name: 'Unlock with a passkey' })).toHaveCount(0)
+  await unlock(page, NEXT)
+  await shows(page, ['secret one', 'secret two'])
+  await menu(page, 'Lock')
+  await unlock(page, code)
+  await shows(page, ['secret one', 'secret two'])
+})
+
+test('encrypting again with a new key', async ({ browser }) => {
+  const { page } = await withPasskey(browser), two = await device(browser)
+  await connect(two)
+  await press(two, 'Unlock')
+  await press(two, 'Use the password')
+  await unlock(two, PASSWORD)
+  await shows(two, ['secret one', 'secret two'])
+  await saved(two)
+  await menu(page, 'Passkeys…')
+  await page.getByRole('button', { name: /^Remove: / }).click()
+  await press(page, 'Encrypt again…')
+  await press(page, 'Go on with a passkey')
+  await page.getByLabel('New password').fill(NEXT)
+  await page.getByLabel('The same again').fill(NEXT)
+  await press(page, 'Go on')
+  await page.getByLabel('I have saved the code').check()
+  await press(page, 'Encrypt now')
+  await expect(page.getByRole('heading', { name: 'This outline is encrypted' })).toBeVisible({ timeout: 20000 })
+  await press(page, 'Close')
+  await type(two, 'secret two', ' from two')
+  await saveNow(two)
+  await press(two, 'Unlock')
+  await expect(two.getByRole('button', { name: 'Unlock with a passkey' })).toHaveCount(0)
+  await unlock(two, PASSWORD)
+  await expect(two.getByRole('alert')).toContainText('not the password')
+  await unlock(two, NEXT)
+  await shows(two, ['secret one', 'secret two from two'])
+  await saved(two)
+  await saveNow(page)
+  await shows(page, ['secret one', 'secret two from two'])
+  expect(onDrive()).not.toContain('secret')
+  expect(drive.folders.length).toBe(1)
+})
+
+test('a link offers encryption before it is offered to everyone', async ({ browser }) => {
+  const page = await device(browser, false)
+  await page.goto('/?try=encryption')
+  expect(new URL(page.url()).search).toBe('')
+  await connect(page)
+  await page.locator('#more').click()
+  await expect(page.getByRole('menuitem', { name: 'Encrypt this outline…' })).toBeVisible()
 })

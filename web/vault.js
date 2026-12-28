@@ -1,6 +1,6 @@
 // Encryption. A random key encrypts an outline. It is only ever stored locked:
-// there is a list of locked copies, and each opens with one thing, such as the
-// password or the recovery code. A new password makes a new locked copy, and the
+// there is a list of locked copies, and each opens with one thing: the password,
+// the recovery code or a passkey. A new password makes a new locked copy, and the
 // outline stays as it is.
 //
 // The ciphers are from the noble libraries. They work without waiting, which is
@@ -9,8 +9,8 @@ import { xchacha20poly1305 } from './noble-ciphers-chacha.js'
 import { argon2idAsync } from './noble-hashes-argon2.js'
 import { hkdf } from './noble-hashes-hkdf.js'
 import { sha256 } from './noble-hashes-sha2.js'
-import { Base, BigNumber, Vault } from './generated.js'
-import { toDafny } from './core.js'
+import { _dafny, Base, BigNumber, Vault } from './generated.js'
+import { fromDafny, toDafny } from './core.js'
 
 const V = Vault.__default
 const NONCE = 24
@@ -50,6 +50,7 @@ function readCode(s) {
 }
 
 async function secretFor(kind, secret, vault, lock) {
+  if (kind === 'passkey') return hkdf(sha256, secret, fromBase64(lock.salt), text.encode(`bulletproof passkey ${vault}`), 32)
   if (kind === 'code') return hkdf(sha256, text.encode(secret), fromBase64(lock.salt), text.encode(`bulletproof code ${vault}`), 32)
   const { m, t, p } = lock
   if (!(m <= 1 << 20 && t <= 20 && p <= 8)) throw new Error('This password would take too long to check')
@@ -57,9 +58,11 @@ async function secretFor(kind, secret, vault, lock) {
 }
 const placeOf = (vault, lock) => `bulletproof lock ${vault} ${lock.kind} ${lock.id}`
 
-/** A copy of the key that opens with `secret`. `kind` is 'password' or 'code'. */
-export async function makeLock(vault, key, kind, secret) {
-  const lock = { id: toBase64(random(9)), kind, salt: toBase64(random(16)), ...kind === 'password' ? HARD : {} }
+/** A copy of the key that opens with `secret`. `kind` is 'password', 'code' or
+    'passkey'. `more` is stored with it: for a passkey its id, `cred`, and what to
+    call it. */
+export async function makeLock(vault, key, kind, secret, more = {}) {
+  const lock = { ...more, id: toBase64(random(9)), kind, salt: toBase64(random(16)), ...kind === 'password' ? HARD : {} }
   const wrap = await secretFor(kind, kind === 'code' ? readCode(secret) : secret, vault, lock)
   return { ...lock, box: toBase64(shut(wrap, placeOf(vault, lock), key)) }
 }
@@ -76,6 +79,30 @@ export async function openLocks({ id, locks }, secret) {
   }
   return null
 }
+
+/** The passkeys that open the key. */
+export const passkeysOf = about => about.locks.filter(l => l.kind === 'passkey')
+
+/** The key, if the passkey `cred` with this secret opens it, or null. */
+export async function openWithPasskey(about, { cred, secret }) {
+  for (const lock of passkeysOf(about)) {
+    if (lock.cred !== cred) continue
+    const wrap = await secretFor('passkey', secret, about.id, lock)
+    try { return reopen(wrap, placeOf(about.id, lock), fromBase64(lock.box)) } catch { /* it is not this one */ }
+  }
+  return null
+}
+
+/** Changes to the list of locks. The password and the code always stay in it. */
+const change = f => (locks, x) => {
+  const plainLock = l => Vault.Lock.create_Lock(toDafny(l.id), toDafny(l.kind), toDafny(l.cred ?? ''))
+  const all = new Map([...locks, ...typeof x === 'string' ? [] : [x]].map(l => [l.id, l]))
+  const r = f(_dafny.Seq.from(locks.map(plainLock)), typeof x === 'string' ? toDafny(x) : plainLock(x))
+  return Array.from(r, l => all.get(fromDafny(l.dtor_id)))
+}
+export const addPasskey = change(V.AddPasskey)
+export const removePasskey = change(V.RemovePasskey)
+export const setPassword = change(V.SetPassword)
 
 /** What is stored about the encryption of an outline, for a new key: `id` names
     the key, `n` counts the versions of the list of locks. */

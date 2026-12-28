@@ -113,13 +113,16 @@ To run your own copy, make an OAuth client ID for a web application in the Googl
 
 ## Encryption
 
-This is not offered in the app yet. To try it with an outline that you can lose, run `localStorage.setItem('bulletproof.try', 'encryption')` in the browser's console, and "Encrypt this outline…" is in the menu. An outline that is encrypted opens without that.
+This is not offered in the app yet. To try it with an outline that you can lose, open the app once with `?try=encryption` at the end of its address, and "Encrypt this outline…" is in the menu of that browser. An outline that is encrypted opens without that.
 
 Each outline can be encrypted with a password of its own, in the browser and on Google Drive.
 
-- **The key.** A random key encrypts the outline, with XChaCha20-Poly1305. Only locked copies of it are stored. One opens with the password, which goes through Argon2id with 64 MB of memory, and one with a recovery code. Without both, the outline is lost for good. A new password makes a new locked copy, and the outline is not written again.
+- **The key.** A random key encrypts the outline, with XChaCha20-Poly1305. Only locked copies of it are stored. One opens with the password, which goes through Argon2id with 64 MB of memory, one with a recovery code, and any number with passkeys. Without the password, the code and a passkey, the outline is lost for good. A new password makes a new locked copy, and the outline is not written again.
+- **Passkeys.** A fingerprint, a face or the PIN of the device opens the outline. A passkey gives the app a secret that is always the same (the PRF extension of WebAuthn), and a key made from that with HKDF opens a locked copy. One passkey can be added to several outlines, and one touch then opens them all. The locked copy is in the browser, so this works without a connection, and on Google Drive, so a passkey that a password manager syncs opens the outline on a new device too.
+- **What a passkey does not do.** It never replaces the password and the recovery code, so a passkey that is lost loses nothing. Not every device, browser and password manager can give the secret, and some say so wrongly. So the app tries a new passkey once before it relies on it. Passkeys belong to the address of the site, and have to be added again if that changes.
+- **Removing a passkey** deletes its locked copy. Someone who has the passkey and an old copy of the files could still open those, so the app offers to encrypt the outline again with a new key.
 - **What is encrypted.** On Google Drive, what is in every file. In the browser, the log, the checkpoints, the undo history and the note of what was typed last. Each piece is tied to its place, so that they cannot be swapped unnoticed.
-- **What is not.** The name of the outline, the account, and the number, size and time of changes. Backups are readable too.
+- **What is not.** The name of the outline, the account, the number, size and time of changes, and when and on what kind of device a passkey was added. Backups are readable too.
 - **When the app asks.** Once each time it is opened. Other tabs get the key from a tab that has it. While a page is loaded again, the key is in `sessionStorage` for a moment, which a browser can write to the disk. "Lock" in the menu closes the outline in all tabs.
 - **Turning it on or off** moves the outline to a new folder, in which all files are encrypted, or none. The copy there is read back and compared. Then the last file of the old folder says where the outline is now. It takes the number of the next change, so no other device can add one after it. The old files are deleted for good, and the old folder goes to the trash. If this stops halfway before that last file, the outline stays as it was, and after it, any device can finish.
 - **Other devices** follow to the new folder and ask for the password. What they had not sent yet is kept and sent encrypted. If the new folder is readable, they ask before they go on, because someone else could have put it there.
@@ -148,7 +151,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `History.dfy` | Saving and reading the log | Reading gives back the outline that was saved. A change has only versions that are new, and nothing of other tabs is lost when changes are put together |
 | `Undo.dfy` | Undo on the log | Taking a step back gives what was there before it. A part of an item that someone else changed since then stays as it is. Redo gives back what undo took away |
 | `Sync.dfy` | Files on Google Drive | A device that reads the chosen files has every change. Removing old files never removes one that is needed |
-| `Vault.dfy` | Turning encryption on and off | The old folder is only removed when a copy of everything that was ever written to it was read back, and nobody can add to it any more. A folder that is encrypted never gets a readable file. A longer password never counts as weaker |
+| `Vault.dfy` | Turning encryption on and off, and the ways to open an outline | The old folder is only removed when a copy of everything that was ever written to it was read back, and nobody can add to it any more. A folder that is encrypted never gets a readable file. Adding and removing passkeys and changing the password never takes away the password or the recovery code. A longer password never counts as weaker |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. There are a few run-time checks (`expect`), which stop the program instead of computing a wrong answer if a sequence has billions of elements.

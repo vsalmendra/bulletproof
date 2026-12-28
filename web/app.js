@@ -1087,7 +1087,7 @@ function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 
 const drive = makeSync(store.drive, () => store.flush(), showDriveState, (vault, state) => store.convert(vault, state))
 const locking = makeLocking({
-  ask, download: saveBackup, convert: (vault, state) => store.convert(vault, state),
+  ask, notice, download: saveBackup, convert: (vault, state) => store.convert(vault, state),
   /** Closes the outline, in all tabs. */
   async lock() {
     syncCursor()
@@ -1156,7 +1156,7 @@ function showDriveState() {
   if (state === 'sign-in' && !at && !outlines.current.make && blank()) {
     notice('empty', 'This outline has not been read from Google Drive yet.', [['Reconnect', connectDrive]])
   } else clearNotice('empty')
-  if (state === 'saved') { clearNotice('drive'); offerBackup() }
+  if (state === 'saved') { clearNotice('drive'); offerBackup(); locking.offer() }
 }
 $('drive').onclick = () => drive.status.state === 'sign-in' ? connectDrive() : showDrive()
 

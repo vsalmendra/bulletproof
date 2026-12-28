@@ -109,6 +109,53 @@ module Vault {
     ensures Sealed(mine)
   {}
 
+  // ----- The locked copies of the key -----
+
+  // `cred` names the passkey that opens a copy, and is empty for other kinds.
+  datatype Lock = Lock(id: string, kind: string, cred: string)
+
+  ghost predicate Opens(locks: seq<Lock>, kind: string) { exists l <- locks :: l.kind == kind }
+  // A passkey can be deleted by accident, so it is never the only way in.
+  ghost predicate Safe(locks: seq<Lock>) { Opens(locks, "password") && Opens(locks, "code") }
+
+  function Keep(locks: seq<Lock>, keep: Lock -> bool): (r: seq<Lock>)
+    ensures forall l :: l in r <==> l in locks && keep(l)
+  {
+    if |locks| == 0 then []
+    else
+      var rest := Keep(locks[1..], keep);
+      assert forall l :: l in locks <==> l == locks[0] || l in locks[1..];
+      if keep(locks[0]) then [locks[0]] + rest else rest
+  }
+
+  // A passkey that is added again takes the place of what it opened before.
+  function AddPasskey(locks: seq<Lock>, new_: Lock): (r: seq<Lock>)
+    requires new_.kind == "passkey"
+    ensures new_ in r
+    ensures forall l <- locks :: l.kind != "passkey" || l.cred != new_.cred ==> l in r
+    ensures Safe(locks) ==> Safe(r)
+  {
+    Keep(locks, (l: Lock) => !(l.kind == "passkey" && l.cred == new_.cred)) + [new_]
+  }
+
+  // Only passkeys can be removed.
+  function RemovePasskey(locks: seq<Lock>, id: string): (r: seq<Lock>)
+    ensures forall l :: l in r <==> l in locks && !(l.kind == "passkey" && l.id == id)
+    ensures Safe(locks) ==> Safe(r)
+  {
+    Keep(locks, (l: Lock) => !(l.kind == "passkey" && l.id == id))
+  }
+
+  // The old password opens nothing any more, and everything else still works.
+  function SetPassword(locks: seq<Lock>, new_: Lock): (r: seq<Lock>)
+    requires new_.kind == "password"
+    ensures forall l :: l in r && l.kind == "password" ==> l == new_
+    ensures forall l <- locks :: l.kind != "password" ==> l in r
+    ensures Safe(locks) ==> Safe(r)
+  {
+    Keep(locks, (l: Lock) => l.kind != "password") + [new_]
+  }
+
   // ----- Passwords -----
 
   // Characters that a guess would not get from the one before them, such as the
