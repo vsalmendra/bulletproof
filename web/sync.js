@@ -504,6 +504,12 @@ export function makeSync(data, flush, changed, convert) {
 
 // ----- Outlines that no tab shows -----
 
+/** What is stored here about the encryption of an outline that is not open, or
+    null. */
+export async function aboutOf(id) {
+  const journal = makeJournal({ changes: () => [], quiet: async () => {}, seen: () => false, changed: () => {}, show: () => {} }, baseOf(id), { quiet: true })
+  try { return await journal.locks() } finally { journal.close() }
+}
 /** Opens an outline without showing it, and calls `f(work, items)`, where
     `items()` gives what is in it. */
 async function quietly(id, f) {

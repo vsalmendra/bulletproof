@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { argon2id } from '../dist/noble-hashes-argon2.js'
 import { xchacha20poly1305 } from '../dist/noble-ciphers-chacha.js'
-import { fromBase64, grade, isSealed, makeLock, makeVault, meet, newCode, newVault, nextStep, openLocks, toBase64 } from '../dist/vault.js'
+import { addPasskey, fromBase64, grade, isSealed, makeLock, makeVault, meet, newCode, newVault, nextStep, openLocks, openWithPasskey, removePasskey, setPassword, toBase64 } from '../dist/vault.js'
 
 const hex = b => Buffer.from(b).toString('hex')
 const bytes = s => new Uint8Array(Buffer.from(s, 'hex'))
@@ -57,4 +57,23 @@ test('passwords, folders and steps', () => {
   assert.equal(nextStep({ ...d, read: 4, copied: 3, checked: 3 }), 'Copy')
   assert.equal(nextStep({ ...d, copied: 3, checked: 3, closed: true }), 'Announce')
   assert.equal(nextStep({ ...d, copied: 3, checked: 3, closed: true, ready: true }), 'Remove')
+})
+
+test('a passkey opens the key, and is never the only way in', async () => {
+  const code = newCode(), { about, key } = await newVault('caf\u00e9 lantern bicycle', code), secret = new Uint8Array(32).fill(7)
+  const lock = await makeLock(about.id, key, 'passkey', secret, { cred: 'abc', name: 'Mac', at: 5 })
+  const locks = addPasskey(about.locks, lock), with_ = { ...about, locks }
+  assert.deepEqual(locks, [...about.locks, lock])
+  assert.deepEqual(await openWithPasskey(with_, { cred: 'abc', secret }), key)
+  assert.equal(await openWithPasskey(with_, { cred: 'abd', secret }), null)
+  assert.equal(await openWithPasskey(with_, { cred: 'abc', secret: secret.map(() => 8) }), null)
+  assert.equal(await openWithPasskey({ ...with_, id: 'other' }, { cred: 'abc', secret }), null)
+  assert.deepEqual(await openLocks(with_, code), key)
+  // Adding it again takes its place, and only passkeys can be removed.
+  const again = await makeLock(about.id, key, 'passkey', secret, { cred: 'abc' })
+  assert.deepEqual(addPasskey(locks, again), [...about.locks, again])
+  assert.deepEqual(removePasskey(locks, lock.id), about.locks)
+  assert.deepEqual(removePasskey(locks, about.locks[0].id), locks)
+  const next = await makeLock(about.id, key, 'password', 'another long password')
+  assert.deepEqual(setPassword(locks, next), [about.locks[1], lock, next])
 })

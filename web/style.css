@@ -136,7 +136,7 @@ dialog { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
 dialog::backdrop { background: rgb(10 15 15 / .4); }
 dialog h2 { margin: 0 0 10px; font-size: 18px; }
 dialog p { margin: 0 0 14px; }
-dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 dialog .actions button { padding: 6px 14px; border-radius: 7px; background: var(--wash); }
 dialog .actions .main { background: var(--accent); color: var(--paper); font-weight: 600; }
 dialog .field { display: grid; gap: 4px; margin: 0 0 14px; }
@@ -154,6 +154,9 @@ dialog .option span span { color: var(--soft); font-size: 14px; }
 dialog .warning { padding: 9px 12px; border-radius: 7px; background: var(--warn); }
 dialog .meter { display: flex; align-items: center; gap: 10px; min-height: 22px; font-size: 14px; color: var(--soft); }
 dialog .code { padding: 12px; border-radius: 7px; background: var(--wash); font: 600 17px/1.6 ui-monospace, monospace; text-align: center; user-select: all; }
+dialog .passkeys { margin: 0; padding: 0; list-style: none; }
+dialog .passkeys li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+dialog .passkeys button { flex: none; padding: 4px 12px; border-radius: 7px; background: var(--wash); }
 dialog dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 20px; margin: 0; font-size: 14px; }
 dialog dt { color: var(--soft); }
 dialog dd { margin: 0; text-align: right; }

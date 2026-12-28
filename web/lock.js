@@ -1,12 +1,19 @@
 // What the user sees of encryption: opening an outline, turning encryption on
-// and off, and changing the password. How it works is in vault.js, journal.js
-// and sync.js.
+// and off, changing the password, and passkeys. How it works is in vault.js,
+// passkey.js, journal.js and sync.js.
 import { $, el } from './dom.js'
 import { outlines } from './outlines.js'
-import { grade, keys, makeLock, makeVault, newCode, newVault, openLocks } from './vault.js'
+import { canUsePasskeys, forget, makePasskey, usePasskey } from './passkey.js'
+import { aboutOf } from './sync.js'
+import { addPasskey, grade, keys, makeLock, makeVault, newCode, newVault, openLocks, openWithPasskey, passkeysOf, removePasskey, setPassword } from './vault.js'
 
 /** Whether to offer encryption. It is not ready for everyone yet: an outline
-    that is encrypted already always works. */
+    that is encrypted already always works. Opening the page once with
+    `?try=encryption` offers it in that browser. */
+if (new URLSearchParams(location.search).get('try') === 'encryption') {
+  try { localStorage.setItem('bulletproof.try', 'encryption') } catch { /* it is not offered */ }
+  history.replaceState(history.state, '', location.pathname)
+}
 export const offered = () => { try { return localStorage.getItem('bulletproof.try') === 'encryption' } catch { return false } }
 
 const field = (label, input) => el('label', { className: 'field' }, el('span', { textContent: label }), input)
@@ -14,8 +21,58 @@ const secret = (label, autocomplete) => el('input', { type: 'password', autocomp
 const problem = () => { const p = el('p', { className: 'warning', hidden: true }); p.setAttribute('role', 'alert'); return p }
 const tell = (p, text) => { p.textContent = text; p.hidden = !text }
 
-/** A form that asks for the password. `done(key)` is called with the key. */
+const usable = await canUsePasskeys()
+const NO_PASSKEY = 'bulletproof.nopasskey' // the user does not want to be asked
+let typed = false // whether the password was needed to open the outline
+
+/** The outlines in the list that are not open, with what is stored here about
+    their encryption. */
+async function otherVaults() {
+  const all = await Promise.all(outlines.all.filter(e => e.id !== outlines.mine).map(e => aboutOf(e.id).catch(e => { console.error(e); return null })))
+  return all.filter(Boolean)
+}
+/** One touch opens all outlines that the passkey was added to. */
+async function openOthers(passkey) {
+  for (const about of await otherVaults()) {
+    const key = keys.of(about.id) ? null : await openWithPasskey(about, passkey)
+    if (key) keys.hold(about.id, key)
+  }
+}
+
+/** Asks for a passkey if there is one, or for the password. `done(key)` is
+    called with the key. */
 function form(about, done, label = 'Unlock') {
+  const password = passwordForm(about, done, label), creds = passkeysOf(about).map(l => l.cred)
+  if (!creds.length || !globalThis.PublicKeyCredential) return password
+  const wrong = problem(), text = `${label} with a passkey`
+  const button = el('button', { type: 'button', className: 'main', textContent: text })
+  const other = el('button', { type: 'button', textContent: 'Use the password' })
+  const both = el('div', {}, wrong, el('div', { className: 'actions' }, button, other), password.f)
+  const showPassword = () => { password.f.hidden = false; other.hidden = true }
+  password.f.hidden = true
+  other.onclick = () => { showPassword(); password.input.focus() }
+  button.onclick = async () => {
+    button.disabled = true
+    tell(wrong, '')
+    try {
+      const passkey = await usePasskey(creds), key = await openWithPasskey(about, passkey)
+      if (key) {
+        await openOthers(passkey).catch(console.error)
+        return await done(key)
+      }
+      tell(wrong, 'This passkey does not open the outline. Use the password.')
+      showPassword()
+    } catch (e) {
+      if (!e.kind) console.error(e)
+      tell(wrong, e.message)
+      showPassword()
+    } finally { button.disabled = false }
+  }
+  return { f: both, input: button }
+}
+
+/** A form that asks for the password. */
+function passwordForm(about, done, label) {
   const input = secret('Password or recovery code', 'current-password'), wrong = problem()
   const button = el('button', { type: 'submit', className: 'main', textContent: label })
   const f = el('form', {}, field('Password or recovery code', input), wrong, el('div', { className: 'actions' }, button))
@@ -27,7 +84,7 @@ function form(about, done, label = 'Unlock') {
     tell(wrong, '')
     try {
       const key = await openLocks(about, input.value)
-      if (key) return await done(key)
+      if (key) { typed = true; return await done(key) }
       tell(wrong, 'This is not the password or the recovery code of this outline.')
       input.select()
     } catch (e) {
@@ -81,6 +138,15 @@ export function makeLocking(page, drive) {
     ask('That did not work', el('p', { textContent: `${e.message} Your outline is still here, and nothing was lost.` }), close)
   }
 
+  /** Asks for a new password and shows a code. Then the outline is encrypted
+      with a new key. */
+  const encrypt = () => askNew('Choose a password', ['It is for this outline only.'], 'Go on', password => {
+    const code = newCode()
+    showCode(code, () => busy('Encrypting…', async () => drive.move(await newVault(password, code))).then(() =>
+      ask('This outline is encrypted', el('p', { textContent: `Other devices ask for the password when they get to it.${usable ? ' With a passkey, your fingerprint, face or device PIN opens it, and you type the password less often.' : ''}` }),
+        usable ? [['Close'], ['Use a passkey next time', startPasskey, true]] : close), failed))
+  })
+
   /** Asks for a new password, twice. `done(password)` gets it. */
   function askNew(title, text, label, done) {
     const one = secret('New password', 'new-password'), two = secret('The same again', 'new-password'), wrong = problem()
@@ -120,14 +186,10 @@ export function makeLocking(page, drive) {
       el('p', { textContent: 'Only someone with the password can read it then, in this browser and on Google Drive. Google can still see the name of the outline, and the number, size and time of changes.' }),
       el('p', { textContent: 'The readable files on Google Drive are deleted for good, after the encrypted copy was checked. If you put files of your own in that folder, take them out first. Backups that you downloaded stay readable.' }),
       el('p', { className: 'warning', textContent: 'If you lose both the password and the recovery code, the outline is lost for good. Download a backup first.' })),
-    [['Cancel'], ['Download backup', () => { page.download(); turnOn() }], ['Go on', () => askNew('Choose a password', ['It is for this outline only.'], 'Go on', password => {
-      const code = newCode()
-      showCode(code, () => busy('Encrypting…', async () => drive.move(await newVault(password, code))).then(() =>
-        ask('This outline is encrypted', el('p', { textContent: 'Other devices ask for the password when they get to it.' }), close), failed))
-    }), true]])
+    [['Cancel'], ['Download backup', () => { page.download(); turnOn() }], ['Go on', encrypt, true]])
   }
 
-  /** Asks for the password before something that needs it. */
+  /** Asks for the password or a passkey before something that needs it. */
   function confirm(title, text, label, done) {
     const { f, input } = form(drive.about, () => { $('dialog').close(); done() }, label)
     ask(title, el('div', {}, el('p', { textContent: text }), f), [['Cancel']])
@@ -135,12 +197,65 @@ export function makeLocking(page, drive) {
   }
 
   function changePassword() {
-    confirm('Change the password', 'The recovery code works here too.', 'Go on', () =>
-      askNew('Choose a new password', ['The recovery code stays the same.'], 'Change', password => busy('Changing the password…', () => drive.changeLocks(async locks => {
+    confirm('Change the password', 'The recovery code works here too, in place of the password.', 'Go on', () =>
+      askNew('Choose a new password', ['The recovery code and your passkeys stay the same.'], 'Change', password => busy('Changing the password…', () => drive.changeLocks(async locks => {
         const { id } = drive.about
-        return [...locks.filter(l => l.kind !== 'password'), await makeLock(id, keys.of(id), 'password', password)]
+        return setPassword(locks, await makeLock(id, keys.of(id), 'password', password))
       })).then(() => ask('The password is changed', el('p', { textContent: 'Other devices take the old one until they reach Google Drive.' }), close), failed)))
   }
+
+  // ----- Passkeys -----
+
+  const onPage = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android'
+    : /Mac/.test(navigator.platform) ? 'Mac' : /Win/.test(navigator.platform) ? 'Windows' : 'this device'
+  const day = at => new Date(at).toLocaleDateString('en', { year: 'numeric', month: 'long', day: 'numeric' })
+  const notPasskey = e => {
+    if (!e.kind) console.error(e)
+    ask(e.kind === 'cancelled' ? 'No passkey was added' : 'That did not work', el('p', { textContent: e.kind === 'cancelled' ? 'Nothing was changed. You can add one from the menu at any time.' : e.message }), close)
+  }
+
+  /** Adds a passkey to the outline that is open. */
+  async function startPasskey() {
+    const mine = passkeysOf(drive.about).map(l => l.cred)
+    const another = (await otherVaults().catch(() => [])).some(v => passkeysOf(v).some(l => !mine.includes(l.cred)))
+    /** Stores a lock for it, after checking that it opens the key. `first` is
+        the secret that it gave when it was made, if it did. */
+    async function add({ cred, secret }, first) {
+      const { id } = drive.about, key = keys.of(id)
+      const lock = await makeLock(id, key, 'passkey', first ?? secret, { cred, name: onPage, at: Date.now() })
+      if (!await openWithPasskey({ id, locks: [lock] }, { cred, secret })) throw Object.assign(new Error('This passkey did not give the same answer twice, so it cannot open an outline. The password still works.'), { kind: 'useless' })
+      await busy('Adding the passkey…', () => drive.changeLocks(locks => addPasskey(locks, lock)))
+      typed = false
+      ask('The passkey works', el('p', { textContent: 'Next time it opens this outline. The password and the recovery code still work, so keep them: a passkey can get lost.' }), close)
+    }
+    const use = () => usePasskey([]).then(add).catch(notPasskey)
+    const make = () => makePasskey(mine).then(made => ask('Now try it', el('p', { textContent: 'Not every device and password manager can do this. Use the new passkey once, to see that it opens the outline.' }), [
+      ['Cancel'], ['Try the passkey', () => usePasskey([made.cred]).then(used => add(used, made.secret)).catch(e => {
+        if (e.kind === 'useless') forget(made.cred)
+        notPasskey(e)
+      }), true]])).catch(notPasskey)
+    ask('Use a passkey', el('div', {},
+      el('p', { textContent: 'Your fingerprint, face or device PIN opens the outline then. It stays with your device, and the app never sees it.' }),
+      el('p', { textContent: 'If you made a passkey for another outline or on another device, use that one: one touch opens all outlines that it was added to.' })),
+    [['Cancel'], ['Use one that I have', use, another], ['Make a passkey', make, !another]])
+  }
+
+  const addMore = () => confirm('Add a passkey', 'First show that this outline is yours.', 'Go on', startPasskey)
+  function showPasskeys() {
+    const all = passkeysOf(drive.about)
+    if (!all.length) return addMore()
+    ask('Passkeys', el('ul', { className: 'passkeys' }, ...all.map(l => {
+      const text = `Added on ${l.name === 'this device' ? '' : `${l.name}, `}${day(l.at)}`
+      return el('li', {}, el('span', { textContent: text }), el('button', { type: 'button', textContent: 'Remove', ariaLabel: `Remove: ${text}`, onclick: () => { $('dialog').close(); remove(l) } }))
+    })), [...usable ? [['Add another', addMore]] : [], ...close])
+  }
+  const remove = lock => ask('Remove this passkey?', el('div', {},
+    el('p', { textContent: 'It does not open this outline any more. The password and the recovery code still do. In your password manager the passkey stays until you delete it there.' }),
+    el('p', { textContent: 'If someone else may have it, encrypt the outline again. That makes a new key, and an old copy of the files does not help them with what you write from then on.' })),
+  [['Cancel'], ['Encrypt again…', () => confirm('Encrypt again', 'You choose a new password and get a new recovery code. All passkeys have to be added again.', 'Go on', encrypt)],
+    ['Remove', () => busy('Removing the passkey…', () => drive.changeLocks(locks => removePasskey(locks, lock.id))).then(showLeft, failed), true]])
+  const showLeft = () => ask('The passkey is removed', el('p', { textContent: 'Other devices still take it until they reach Google Drive.' }), close)
+
   function turnOff() {
     confirm('Turn off encryption?', 'The outline is stored in readable form then, here and on Google Drive.', 'Turn off', () =>
       busy('Turning off encryption…', () => drive.move(null)).catch(failed))
@@ -153,8 +268,17 @@ export function makeLocking(page, drive) {
     menu: () => drive.sealed ? [
       { label: 'Lock', act: page.lock },
       { label: 'Change password…', act: changePassword },
+      ...usable || passkeysOf(drive.about).length ? [{ label: 'Passkeys…', act: showPasskeys }] : [],
       { label: 'Turn off encryption…', act: turnOff },
     ] : offered() ? [{ label: 'Encrypt this outline…', act: turnOn }] : [],
+    /** After the password was typed, offers a passkey for the next time. */
+    offer() {
+      if (!typed || !usable || !drive.sealed) return
+      typed = false
+      try { if (passkeysOf(drive.about).length || localStorage.getItem(NO_PASSKEY)) return } catch { return }
+      page.notice('passkey', 'Open this outline with your fingerprint, face or device PIN next time?', [
+        ['Use a passkey', startPasskey], ['Not now', () => { try { localStorage.setItem(NO_PASSKEY, '1') } catch { /* it asks again */ } }]])
+    },
     /** Another device encrypted the outline, or the reverse. */
     async unlock() {
       const about = await drive.locks()
