@@ -62,3 +62,43 @@ test('writing on a day', async ({ page }) => {
   await day(page, 'Open the page of this day').click()
   expect(await texts(page)).toEqual(['Rest'])
 })
+
+test('an item with a date and a time reminds of itself', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.told = []
+    window.Notification = class { static permission = 'default'; static async requestPermission() { Notification.permission = 'granted' } constructor(title, { body }) { told.push([title, body]); this.close = () => {} } }
+  })
+  await page.reload()
+  const row = text => page.locator('#outline .row').filter({ hasText: text }), k = page.keyboard, notices = page.locator('#notices')
+  await page.locator('#outline .text').first().click()
+  await k.press('End')
+  for (const t of ['2026-12-15 12:05 call Ana', 'on 15 Dec 2026 at 12h10 the bus', 'no date 12:05', '2026-12-15 12:05 is over', '2026-12-16 lunch 9h']) { await k.press('Enter'); await k.type(t) }
+  await row('is over').locator('.text').click()
+  await k.press('Control+Enter')
+  await page.clock.runFor(2000)
+  for (const [t, rings] of [['call Ana', true], ['the bus', true], ['no date', false], ['is over', false], ['lunch', true]]) await expect(row(t).and(page.locator('[data-rings]'))).toHaveCount(rings ? 1 : 0)
+  await notices.getByRole('button', { name: 'Allow' }).click()
+  await page.clock.runFor(4 * 60000)
+  await expect(notices).not.toContainText('Reminder for')
+  await page.clock.runFor(70000)
+  await expect(notices).toContainText('Reminder for 12:05: 2026-12-15 12:05 call Ana')
+  expect(await page.evaluate(() => told)).toEqual([['2026-12-15 12:05 call Ana', '12:05']])
+  await expect(row('call Ana').and(page.locator('[data-rings]'))).toHaveCount(0)
+  await notices.getByRole('button', { name: 'Show' }).click()
+  await expect(page.locator('#outline .text:focus')).toHaveText('2026-12-15 12:05 call Ana')
+
+  // On the page of a day, a time is enough.
+  await page.locator('#days').click()
+  await page.getByRole('button', { name: 'Write on this day' }).click()
+  await k.type('12:07 water the plants')
+  await page.clock.runFor(130000)
+  await expect(notices).toContainText('Reminder for 12:07: 12:07 water the plants')
+
+  // What was missed is shown when the app is opened again.
+  await page.goto('/LICENSE.txt')
+  await page.clock.runFor(20 * 60000)
+  await page.goto('/')
+  await page.clock.runFor(8000)
+  await expect(notices).toContainText('Reminder for 12:10: on 15 Dec 2026 at 12h10 the bus')
+  await expect(notices).not.toContainText('call Ana')
+})

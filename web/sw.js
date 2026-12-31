@@ -44,6 +44,16 @@ addEventListener('install', e => {
   e.waitUntil(renew())
 })
 addEventListener('activate', e => e.waitUntil(clients.claim()))
+// A click on a reminder shows its item in the page that is open.
+addEventListener('notificationclick', e => {
+  e.notification.close()
+  e.waitUntil(clients.matchAll({ type: 'window' }).then(async all => {
+    const page = all.find(c => c.visibilityState === 'visible') ?? all[0]
+    if (!page) return clients.openWindow('./')
+    page.postMessage({ reminder: e.notification.tag })
+    await page.focus()
+  }))
+})
 addEventListener('fetch', e => {
   const { method, mode, cache, url } = e.request, name = nameOf(url)
   if (method !== 'GET' || name === null) return
