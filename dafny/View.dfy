@@ -1,9 +1,9 @@
-include "Outline.dfy"
+include "Search.dfy"
 
 // Which rows are on screen.
 module View {
   import opened Base
-  import opened Text
+  import opened Search
   import opened Outline
 
   // A row that hides what is nested under it.
@@ -21,19 +21,19 @@ module View {
   }
 
   // During a search, a row is on screen when it matches or leads to a match.
-  ghost predicate Leads(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>, j: int)
+  ghost predicate Leads(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query, j: int)
   {
-    exists m :: j <= m < hi && Within(s, j, m) && Hit(s, lo, hideDone, words, m)
+    exists m :: j <= m < hi && Within(s, j, m) && Hit(s, lo, hideDone, q, m)
   }
 
-  ghost predicate Hit(s: seq<Item>, lo: nat, hideDone: bool, words: seq<string>, m: int)
+  ghost predicate Hit(s: seq<Item>, lo: nat, hideDone: bool, q: Query, m: int)
   {
-    0 <= m < |s| && Open(s, lo, hideDone, false, m) && Matches(s[m].text, s[m].note, words)
+    |q| > 0 && 0 <= m < |s| && Open(s, lo, hideDone, false, m) && Matches(s, m, q)
   }
 
-  ghost predicate OnScreen(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>, j: int)
+  ghost predicate OnScreen(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query, j: int)
   {
-    if |words| == 0 then Open(s, lo, hideDone, true, j) else Leads(s, lo, hi, hideDone, words, j)
+    if |q| == 0 then Open(s, lo, hideDone, true, j) else Leads(s, lo, hi, hideDone, q, j)
   }
 
   method OpenRows(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, fold: bool) returns (v: array<bool>)
@@ -84,10 +84,10 @@ module View {
     }
   }
 
-  method LeadingRows(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>) returns (v: array<bool>)
-    requires lo <= hi <= |s|
+  method LeadingRows(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query) returns (v: array<bool>)
+    requires lo <= hi <= |s| && |q| > 0
     ensures fresh(v) && v.Length == hi - lo
-    ensures forall j :: lo <= j < hi ==> (v[j - lo] <==> Leads(s, lo, hi, hideDone, words, j))
+    ensures forall j :: lo <= j < hi ==> (v[j - lo] <==> Leads(s, lo, hi, hideDone, q, j))
   {
     var o := OpenRows(s, lo, hi, hideDone, false);
     v := new bool[hi - lo](_ => false);
@@ -98,42 +98,42 @@ module View {
     while j > lo
       invariant lo <= j <= hi
       invariant forall k :: lo <= k < hi ==> (o[k - lo] <==> Open(s, lo, hideDone, false, k))
-      invariant forall k :: j <= k < hi ==> (v[k - lo] <==> Leads(s, lo, hi, hideDone, words, k))
+      invariant forall k :: j <= k < hi ==> (v[k - lo] <==> Leads(s, lo, hi, hideDone, q, k))
       invariant forall k :: 0 <= k < j - lo ==> !v[k]
-      invariant forall m :: j <= m < hi && Hit(s, lo, hideDone, words, m) ==>
+      invariant forall m :: j <= m < hi && Hit(s, lo, hideDone, q, m) ==>
                   near.Some? && exists k :: j <= k <= m && s[k].depth <= near.value
       invariant near.Some? ==> exists m ::
-                  j <= m < hi && Hit(s, lo, hideDone, words, m) && (forall k :: j <= k <= m ==> s[k].depth >= near.value)
+                  j <= m < hi && Hit(s, lo, hideDone, q, m) && (forall k :: j <= k <= m ==> s[k].depth >= near.value)
     {
       j := j - 1;
-      var hit := o[j - lo] && Matches(s[j].text, s[j].note, words);
-      assert hit <==> Hit(s, lo, hideDone, words, j);
+      var hit := o[j - lo] && Matches(s, j, q);
+      assert hit <==> Hit(s, lo, hideDone, q, j);
       ghost var old_ := near;
       if hit {
         assert Within(s, j, j);
         v[j - lo] := true;
       } else if near.Some? && near.value > s[j].depth {
-        ghost var m :| j + 1 <= m < hi && Hit(s, lo, hideDone, words, m)
+        ghost var m :| j + 1 <= m < hi && Hit(s, lo, hideDone, q, m)
                   && forall k :: j + 1 <= k <= m ==> s[k].depth >= near.value;
         assert Within(s, j, m);
         v[j - lo] := true;
       } else {
-        forall m | j <= m < hi && Within(s, j, m) && Hit(s, lo, hideDone, words, m) ensures false {
+        forall m | j <= m < hi && Within(s, j, m) && Hit(s, lo, hideDone, q, m) ensures false {
           assert m > j;
           var k :| j + 1 <= k <= m && s[k].depth <= near.value;
         }
       }
-      assert v[j - lo] <==> Leads(s, lo, hi, hideDone, words, j);
+      assert v[j - lo] <==> Leads(s, lo, hi, hideDone, q, j);
       if hit || (near.Some? && near.value > s[j].depth) {
         near := Some(s[j].depth);
-        forall m | j <= m < hi && Hit(s, lo, hideDone, words, m)
+        forall m | j <= m < hi && Hit(s, lo, hideDone, q, m)
           ensures exists k :: j <= k <= m && s[k].depth <= near.value
         {
           assert s[j].depth <= near.value;
         }
         if hit { assert forall k :: j <= k <= j ==> s[k].depth >= near.value; }
         else {
-          ghost var m :| j + 1 <= m < hi && Hit(s, lo, hideDone, words, m)
+          ghost var m :| j + 1 <= m < hi && Hit(s, lo, hideDone, q, m)
                   && forall k :: j + 1 <= k <= m ==> s[k].depth >= old_.value;
           assert forall k :: j <= k <= m ==> s[k].depth >= near.value;
         }
@@ -142,29 +142,29 @@ module View {
   }
 
   // The rows on screen among the rows from lo up to n.
-  ghost function Collect(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>, n: nat): seq<nat>
+  ghost function Collect(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query, n: nat): seq<nat>
     requires lo <= n <= hi <= |s|
     decreases n
   {
     if n == lo then []
-    else Collect(s, lo, hi, hideDone, words, n - 1) + (if OnScreen(s, lo, hi, hideDone, words, n - 1) then [n - 1] else [])
+    else Collect(s, lo, hi, hideDone, q, n - 1) + (if OnScreen(s, lo, hi, hideDone, q, n - 1) then [n - 1] else [])
   }
 
   // The rows on screen, from top to bottom.
-  function OnScreenRows(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>): (r: seq<nat>)
+  function OnScreenRows(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query): (r: seq<nat>)
     requires lo <= hi <= |s|
   {
-    Collect(s, lo, hi, hideDone, words, hi)
+    Collect(s, lo, hi, hideDone, q, hi)
   } by method {
     var v: array<bool>;
-    if |words| == 0 { v := OpenRows(s, lo, hi, hideDone, true); }
-    else { v := LeadingRows(s, lo, hi, hideDone, words); }
+    if |q| == 0 { v := OpenRows(s, lo, hi, hideDone, true); }
+    else { v := LeadingRows(s, lo, hi, hideDone, q); }
     var out: Stack<nat> := Empty;
     var j := lo;
     while j < hi
       invariant lo <= j <= hi
-      invariant forall k :: lo <= k < hi ==> (v[k - lo] <==> OnScreen(s, lo, hi, hideDone, words, k))
-      invariant out.Seq() == Collect(s, lo, hi, hideDone, words, j)
+      invariant forall k :: lo <= k < hi ==> (v[k - lo] <==> OnScreen(s, lo, hi, hideDone, q, k))
+      invariant out.Seq() == Collect(s, lo, hi, hideDone, q, j)
     {
       if v[j - lo] { out := Push(out, j); }
       j := j + 1;
@@ -172,28 +172,28 @@ module View {
     return out.Seq();
   }
 
-  lemma CollectSpec(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>, n: nat)
+  lemma CollectSpec(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query, n: nat)
     requires lo <= n <= hi <= |s|
-    ensures var r := Collect(s, lo, hi, hideDone, words, n);
-            (forall j :: j in r <==> lo <= j < n && OnScreen(s, lo, hi, hideDone, words, j)) &&
+    ensures var r := Collect(s, lo, hi, hideDone, q, n);
+            (forall j :: j in r <==> lo <= j < n && OnScreen(s, lo, hi, hideDone, q, j)) &&
             (forall a, b :: 0 <= a < b < |r| ==> r[a] < r[b])
     decreases n
   {
     if n > lo {
-      CollectSpec(s, lo, hi, hideDone, words, n - 1);
-      var p := Collect(s, lo, hi, hideDone, words, n - 1);
+      CollectSpec(s, lo, hi, hideDone, q, n - 1);
+      var p := Collect(s, lo, hi, hideDone, q, n - 1);
       assert forall a :: 0 <= a < |p| ==> p[a] in p;
     }
   }
 
   // The list holds exactly the rows that should be on screen, in order.
-  lemma OnScreenRowsSpec(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, words: seq<string>)
+  lemma OnScreenRowsSpec(s: seq<Item>, lo: nat, hi: nat, hideDone: bool, q: Query)
     requires lo <= hi <= |s|
-    ensures var r := OnScreenRows(s, lo, hi, hideDone, words);
-            (forall j :: j in r <==> lo <= j < hi && OnScreen(s, lo, hi, hideDone, words, j)) &&
+    ensures var r := OnScreenRows(s, lo, hi, hideDone, q);
+            (forall j :: j in r <==> lo <= j < hi && OnScreen(s, lo, hi, hideDone, q, j)) &&
             (forall a, b :: 0 <= a < b < |r| ==> r[a] < r[b])
   {
-    CollectSpec(s, lo, hi, hideDone, words, hi);
+    CollectSpec(s, lo, hi, hideDone, q, hi);
   }
 
   predicate HasChildren(s: seq<Item>, i: nat)

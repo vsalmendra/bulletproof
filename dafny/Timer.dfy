@@ -366,8 +366,17 @@ module Timer {
     case None => []
     case Some(l) =>
       if Value(s[l], TimingSinceKey()) == "" then []
-      else (match Receiving(s) case None => [] case Some(id) => [AddTo(id, MsKey(), TaskElapsed(s, now))])
+      else (match Receiving(s) case None => [] case Some(id) => [AddTo(id, MsKey(), TaskElapsed(s, now))] + WorkedTime(s, now))
            + [PutKey(s[l].id, TimingSinceKey(), NatText(now))] + SeenBack(s[l], TimingSeenKey(), now)
+  }
+
+  // The running entry notes how much of it a task had. If that is not noted, it
+  // is from an older version.
+  function WorkedTime(s: seq<Item>, now: nat): seq<Change>
+  {
+    match EntryRow(s)
+    case None => []
+    case Some(e) => if Value(s[e], WorkedKey()) == "" then [] else [AddTo(s[e].id, WorkedKey(), TaskElapsed(s, now))]
   }
 
   function Flush(t: State, now: nat): (r: State)
@@ -618,7 +627,8 @@ module Timer {
       if Special(s, p) then t
       else if EntryRow(s).Some? && ref != "" && Value(s[EntryRow(s).value], ProjectKey()) == ref then t
       else
-        var t1 := EndEntries(t, wall);
+        // The time until now goes to the entry that ends.
+        var t1 := EndEntries(Flush(t, now), wall);
         var s1 := Items(t1);
         var q := IndexOf(s1, s[p].id);
         if q == |s1| then t1
@@ -629,7 +639,7 @@ module Timer {
           Record(t1, give + [MakeHome(fresh_), Append(EntriesMark(),
             Item(fresh_ + 3, 0, EntryText(wall, None, name), "", false, false,
                  [Pair(RunningKey(), "yes"), Pair(StartKey(), NatText(wall)), Pair(ProjectKey(), r), Pair(NameKey(), name),
-                  Pair(SeenKey(), NatText(now))]))])
+                  Pair(SeenKey(), NatText(now)), Pair(WorkedKey(), "0")]))])
   }
 
   // Stops tracking. That also ends the session and stops the time on the task.
@@ -963,7 +973,7 @@ module Timer {
   predicate AllTicked(s: seq<Item>, i: nat, e: nat)
     requires e <= |s|
   {
-    forall k :: i <= k < e ==> s[k].done || !Named(s[k])
+    forall k :: i <= k < e ==> s[k].done || !Named(s[k]) || Flag(s[k], UntimedKey())
   }
 
   function TickRun(d: Doc, b: nat, e: nat, done: bool, session: string): (r: Doc)
@@ -1001,6 +1011,7 @@ module Timer {
     | Edit(c: App.Command)
     | ToggleTimed(id: nat)
     | ToggleSingle(id: nat)
+    | ToggleUntimed(id: nat)                   // whether an item in a timed list has no time
     | SetLength(minutes: nat)                  // of sessions
     | ResetTimes(id: nat)
     | SetTime(id: nat, ms: nat)                // the time of an item, with what is nested under it
@@ -1111,6 +1122,7 @@ module Timer {
     match c
     case ToggleTimed(id) => ToggleTimed(Mirror.OwnId(s, id))
     case ToggleSingle(id) => ToggleSingle(Mirror.OwnId(s, id))
+    case ToggleUntimed(id) => ToggleUntimed(Mirror.OwnId(s, id))
     case ResetTimes(id) => ResetTimes(Mirror.OwnId(s, id))
     case SetTime(id, ms) => SetTime(Mirror.OwnId(s, id), ms)
     case SetAllotted(id, n) => SetAllotted(Mirror.OwnId(s, id), n)
@@ -1158,6 +1170,7 @@ module Timer {
       var on := TimingRow(s);
       SetFlag(if on.Some? && s[on.value].id == id then StopTask(t, now) else t, id, TimedKey())
     case ToggleSingle(id) => SetFlag(t, id, SingleKey())
+    case ToggleUntimed(id) => SetFlag(t, id, UntimedKey())
     case SetLength(n) =>
       var m := if n < 1 then 1 else if n > 600 then 600 else n;
       // The length of a session that is going on changes with it.
@@ -1251,7 +1264,7 @@ module Timer {
     ensures RunningKey() != OpenKey() && RunningKey() != TimingKey() && OpenKey() != TimingKey()
     ensures forall k :: TimerKey(k) ==> k !in [ListKey(), PlannedKey(), SpentKey(), TasksKey(), LogKey(), LengthKey(), PinKey(),
               SinceKey(), TimingSinceKey(), SeenKey(), TimingSeenKey(), StartKey(), EndKey(), ProjectKey(), NameKey(), RefKey(),
-              MsKey(), BreaksKey(), SessionKey(), MarkKey(), MirrorKey(), Mirror.Format.FormatKey(), TimedKey()]
+              MsKey(), BreaksKey(), SessionKey(), MarkKey(), MirrorKey(), Mirror.Format.FormatKey(), TimedKey(), WorkedKey()]
   {
     assert RunningKey()[4] == 'r' && RunningKey()[5] == 'u' && OpenKey()[4] == 'o' && TimingKey()[4] == 't' && TimingKey()[5] == 'i';
     assert ListKey()[4] == 'l' && PlannedKey()[4] == 'p' && SpentKey()[4] == 's' && TasksKey()[5] == 'a' && LogKey()[4] == 'l';
@@ -1259,6 +1272,7 @@ module Timer {
     assert |TimingSeenKey()| == 15 && StartKey()[4] == 's' && EndKey()[4] == 'e' && ProjectKey()[4] == 'p' && NameKey()[4] == 'n';
     assert RefKey()[4] == 'r' && RefKey()[5] == 'e' && MsKey()[4] == 'm' && BreaksKey()[4] == 'b' && SessionKey()[4] == 's';
     assert |MarkKey()| == 8 && MirrorKey()[0] == 'm' && Mirror.Format.FormatKey()[0] == 'f' && TimedKey()[0] == 't';
+    assert WorkedKey()[4] == 'w';
   }
 
   lemma NoKey(x: Item, k: string)
@@ -1480,12 +1494,14 @@ module Timer {
     ensures Same(Items(t), Items(StartTracking(t, id, wall, now)), k)
   {
     TimerKeys();
-    EndEntriesStops(t, wall);
     var s := Items(t);
     var i := IndexOf(s, id);
     if i < |s| {
       var p := ProjectOf(s, i);
-      var t1 := EndEntries(t, wall);
+      var t0 := Flush(t, now);
+      FlushSame(t, now, k);
+      EndEntriesStops(t0, wall);
+      var t1 := EndEntries(t0, wall);
       var s1 := Items(t1);
       var q := IndexOf(s1, s[p].id);
       if q < |s1| {
@@ -1494,7 +1510,7 @@ module Timer {
         var fresh_ := NewId(t1);
         var x := Item(fresh_ + 3, 0, EntryText(wall, None, name), "", false, false,
                  [Pair(RunningKey(), "yes"), Pair(StartKey(), NatText(wall)), Pair(ProjectKey(), r), Pair(NameKey(), name),
-                  Pair(SeenKey(), NatText(now))]);
+                  Pair(SeenKey(), NatText(now)), Pair(WorkedKey(), "0")]);
         NoKey(x, k);
         AllSame(t1.doc, give + [MakeHome(fresh_), Append(EntriesMark(), x)], k);
       }
@@ -1721,7 +1737,8 @@ module Timer {
   datatype TaskRow = TaskRow(
     id: nat, active: bool, pinned: bool, step: bool, single: bool, open: bool,
     ms: nat, breaks: nat, estimate: nat, session: string,
-    leaf: bool, allotted: nat, under: nat)     // `under` is the time of the items under it
+    leaf: bool, allotted: nat, under: nat,     // `under` is the time of the items under it
+    untimed: bool)                             // only there to be read
 
   // References and current names of all sessions.
   function SessionNames(s: seq<Item>, i: nat): seq<(string, string)>
@@ -1750,7 +1767,7 @@ module Timer {
             Total(s, MsKey(), i) + extra, Total(s, BreaksKey(), i),
             if step then 0 else Estimate(s, i),
             if step then "" else NameIn(names, Mention(s, list + 1, i)),
-            !step && Leaf(s, i), Allotted(s[i]), Sum(s, MsKey(), i + 1, End(s, i)))
+            !step && Leaf(s, i), Allotted(s[i]), Sum(s, MsKey(), i + 1, End(s, i)), IsUntimed(s, list + 1, i))
   }
 
   function ReceivingRow(s: seq<Item>): (r: Option<nat>)
@@ -1851,7 +1868,7 @@ module Timer {
       match task case None => MinutesPerTask() case Some(x) => Allotted(x),
       match list case None => 0 case Some(l) => OpenLeaves(v, l + 1, End(s, l)),
       match list case None => 0 case Some(l) => OpenMinutes(v, l + 1, End(s, l)),
-      match list case None => false case Some(l) => ActiveIn(v, l).None? && AnyNamed(v, l + 1, End(s, l)))
+      match list case None => false case Some(l) => ActiveIn(v, l).None? && AnyTask(v, l + 1, End(s, l)))
   }
 
   function InfosFrom(t: State, now: nat, i: nat, e: nat): seq<SessionInfo>
@@ -1874,6 +1891,16 @@ module Timer {
   {
     var (a, b) := Bounds(p, wall);
     Report(Spans(Items(t), wall), a, b)
+  }
+
+  // How much of the tracked time had a task, for each of the periods.
+  function FocusFor(t: State, periods: seq<Period>, wall: nat, now: nat): seq<Focus>
+  {
+    var s := Items(t);
+    var x := match RowWith(s, MarkKey(), EntriesMark(), 0)
+      case None => []
+      case Some(i) => WorkedFrom(s, i + 1, End(s, i), wall, if Receiving(s).Some? then TaskElapsed(s, now) else 0);
+    seq(|periods|, k requires 0 <= k < |periods| => var (a, b) := Bounds(periods[k], wall); FocusOf(x, a, b))
   }
 
   // The item of a special bullet, to go to.

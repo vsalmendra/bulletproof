@@ -19,6 +19,8 @@ module Entries {
   function ProjectKey(): string { "own-project" } // the reference of the project
   function NameKey(): string { "own-name" }       // the project's name when the entry was written
 
+  function WorkedKey(): string { "own-worked" }   // the milliseconds in which a task had time too
+
   function Dash(): string { " – " }
 
   // The text of an entry. The date of the end is left out on the same day.
@@ -359,6 +361,62 @@ module Entries {
     ensures Tracked(x, a, b) == Tracked(x, a, m) + Tracked(x, m, b)
   {
     if |x| > 0 { TrackedSplit(x[..|x| - 1], a, m, b); OverlapSplit(x[|x| - 1], a, m, b); }
+  }
+
+  // ----- How much of the time went to tasks -----
+
+  // An entry and the seconds of it in which a task had time.
+  datatype Worked = Worked(span: Span, seconds: nat)
+
+  // Entries from before this was counted are left out. `extra` are the
+  // milliseconds that are not on the running entry yet.
+  function WorkedFrom(s: seq<Item>, i: nat, e: nat, now: nat, extra: nat): seq<Worked>
+    requires i <= e <= |s|
+    decreases e - i
+  {
+    if i == e then []
+    else
+      (if Value(s[i], WorkedKey()) == "" || Value(s[i], MirrorKey()) != "" then []
+       else match SpanOf(s, s[i], now)
+         case None => []
+         case Some(x) => [Worked(x, (Amount(s[i], WorkedKey()) + if Flag(s[i], RunningKey()) then extra else 0) / 1000)])
+      + WorkedFrom(s, i + 1, e, now, extra)
+  }
+
+  // The part that falls between a and b. If the entry reaches over an edge, its
+  // tasks are taken to be spread evenly. An entry that was shortened by hand
+  // has at most its whole length.
+  function WorkedIn(x: Worked, a: nat, b: nat): (r: nat)
+    ensures r <= Overlap(x.span, a, b)
+  {
+    var part := Overlap(x.span, a, b);
+    if part == 0 then 0
+    else
+      var all := x.span.end - x.span.start;
+      if x.seconds >= all then part
+      else
+        assert part * x.seconds / all <= part by { Smaller(part, x.seconds, all); }
+        part * x.seconds / all
+  }
+
+  lemma Smaller(part: nat, n: nat, all: nat)
+    requires n < all
+    ensures part * n / all <= part
+  {
+    assert part * n <= part * all;
+    assert part * all / all == part;
+  }
+
+  datatype Focus = Focus(tasks: nat, all: nat)
+
+  // The seconds with a task, and all seconds. The first is never more.
+  function FocusOf(x: seq<Worked>, a: nat, b: nat): (r: Focus)
+    ensures r.tasks <= r.all
+  {
+    if |x| == 0 then Focus(0, 0)
+    else
+      var r := FocusOf(x[1..], a, b);
+      Focus(r.tasks + WorkedIn(x[0], a, b), r.all + Overlap(x[0].span, a, b))
   }
 
   datatype Period = Today | Yesterday | ThisWeek | LastWeek | ThisMonth | LastMonth | ThisYear | AllTime
