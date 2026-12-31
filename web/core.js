@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -402,6 +402,19 @@ export const itemOf = (state, id) => {
   const i = indexOf(state, id)
   return i < 0 ? null : { ...item(state.dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(state, num(id)), item) }
 }
+
+// ----- Reminders -----
+
+const R = Reminders.__default
+let remindIn = null, remindList = null
+const reminders = state => {
+  const items = state.dtor_doc.dtor_items
+  if (items !== remindIn) { remindIn = items; remindList = R.All(items) }
+  return remindList
+}
+/** The reminders after one moment and until another, by the clock on the wall. */
+export const due = (state, after, until) => Array.from(R.Due(reminders(state), num(after), num(until)), m => ({ id: m.dtor_id.toNumber(), at: m.dtor_at.toNumber() }))
+export const NEVER = 1e12
 
 // ----- Links between items -----
 

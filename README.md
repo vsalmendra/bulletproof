@@ -62,6 +62,8 @@ Every item that mentions a date, in its text or its note, is in the calendar on 
 
 A day can also have a page of its own to write on. It is an item under "Calendar", made when it is first opened.
 
+An item with a date and a time reminds of itself. The time is written as `14:30`, `9h` or `14h30`, anywhere in its text. The date is in the text too, or the item is on the page of a day. A bell marks the items with a reminder to come. Completed items and what the app writes under "Time tracking" remind of nothing. The app shows the reminder, and also a notification if you allow it. There is no server that could send reminders, so they only come while the app is open somewhere, for the outline that is open. What was missed in the last week is shown when it is opened again. Notifications of an encrypted outline do not show its text.
+
 The items that the app itself adds (Calendar, Time tracking, Sessions, Time entries and Starred searches) have an icon in place of the bullet. They can be renamed and moved like any item. Deleting one deletes what is in it, which undo takes back, and the app adds a new one when it needs it.
 
 ## Time tracking
@@ -158,6 +160,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both. The time on tasks is never more than the time tracked |
 | `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops. A task without an answer stops at most 10 minutes after its limit, and asking for more minutes never changes the time that was counted |
 | `Links.dfy` | Links between items | "Linked from" has all items that link to one, and no others. The address of an item gives back its reference |
+| `Reminders.dfy` | Items with a date and a time | There is a reminder for exactly the items that are not completed and have a time and a day. Looking at one stretch of time after the other shows each one once |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
 | `Outlines.dfy` | Which folder and account an outline belongs to | No two outlines share a folder. Connecting an account never drops or changes an outline that is in the list, and never puts two outlines together |

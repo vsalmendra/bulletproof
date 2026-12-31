@@ -16,6 +16,7 @@ import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
 import { choose } from './choose.js'
 import { releases } from './releases.js'
+import { makeReminders } from './remind.js'
 import { watchForUpdates, placeBefore } from './update.js'
 import { canInstall, install } from './install.js'
 import { $, el, narrow, svg } from './dom.js'
@@ -222,6 +223,7 @@ function draw() {
   growNotes(touched)
   pane.draw()
   calendar.later()
+  reminders.later()
 
   // The zoomed item is the heading of the page.
   titleBox.hidden = !v.title
@@ -408,6 +410,7 @@ function typed(box) {
   if (v.rows.some(r => r.mirror)) draw()
   pane.later()
   calendar.later()
+  reminders.later()
   store.changed()
   suggestTags()
 }
@@ -946,11 +949,13 @@ addEventListener('hashchange', followHash)
 
 /** A row for an item in a list outside the outline. It goes to the item, among
     the items around it. */
-const entry = x => el('button', { type: 'button', className: `found${x.done ? ' done' : ''}`, onclick: () => {
+const entry = x => el('button', { type: 'button', className: `found${x.done ? ' done' : ''}`, onclick: () => showItem(x) }, nameOf(x), x.path.length ? el('small', { textContent: x.path.map(nameOf).join(' › ') }) : null)
+
+function showItem(x) {
   run(cmd.zoomTo(x.done && shown.hideDone ? x.id : x.path.at(-1)?.id ?? null), { focus: false })
   run(cmd.setCursor({ id: x.id, field: 'text', pos: 1e9 }), { focus: true })
   around.went()
-} }, nameOf(x), x.path.length ? el('small', { textContent: x.path.map(nameOf).join(' › ') }) : null)
+}
 
 let backFor = [] // what the list was made from
 let backWait = 0
@@ -1812,6 +1817,13 @@ const around = {
   },
 }
 const calendar = makeCalendar(around)
+const reminders = makeReminders({
+  get state() { return state },
+  get rows() { return rows },
+  get owner() { return store.owner },
+  get sealed() { return drive.sealed },
+  wall, notice, clearNotice, show: showItem,
+})
 const pane = makePane(around)
 function closePanes() { calendar.set(false); pane.close(); pane.draw() }
 $('shade').onclick = closePanes
@@ -1924,6 +1936,7 @@ function pass(gap) {
 function beat() {
   if (store.owner) pass(AWAY)
   pane.tick()
+  reminders.check()
 }
 
 function wasAway(since) {

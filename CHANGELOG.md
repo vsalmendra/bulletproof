@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.15.0 (2026-12-31)
+
+- Reminders: an item with a date and a time, such as 14:30 or 9h, reminds you at that moment while the app is open.
+- Your data stays as it is.
+
 ## 0.14.0 (2026-12-31)
 
 - Link to other items: type [[ and the name of an item, or copy its link from the menu. The page of an item shows what links to it.

@@ -237,9 +237,9 @@ test('nothing is saved while time just passes, and other tabs keep their undo hi
   expect(await saved(page, k => !/^own-(timing-)?seen$/.test(k))).toBe(still)
   await other.keyboard.press('Control+Z')
   await expect(row(other, 'Water')).toBeVisible()
-  // Both tabs show the same time, and neither keeps it anywhere else.
+  // Both tabs show the same time, and neither keeps it anywhere else. What reminders keep is when they last looked.
   await expect(row(other, 'Dig the beds').locator('.time')).toHaveText(/^1:5\d$/)
-  expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(['bulletproof.backup', 'bulletproof.later', 'bulletproof.outlines', 'bulletproof.pane', 'bulletproof.sync', 'bulletproof.view'])
+  expect(await page.evaluate(() => Object.keys(localStorage).sort())).toEqual(['bulletproof.backup', 'bulletproof.later', 'bulletproof.outlines', 'bulletproof.pane', 'bulletproof.reminded', 'bulletproof.sync', 'bulletproof.view'])
 })
 
 test('a session from an older version goes on after the update', async ({ page }) => {
