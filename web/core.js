@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight, Board } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -100,6 +100,9 @@ export const command = {
   /** What items are: h1, h2, h3, todo, number, quote, code, divider, or '' for ordinary ones. */
   setKind: (x, y, kind) => at(x, K.create_SetKind(ident(x), ident(y), toDafny(kind))),
   addLast: () => K.create_AddLast(),
+  /** A new item after the last one under an item. */
+  addIn: id => at(id, K.create_AddIn(ident(id))),
+  setBoard: (id, on) => K.create_SetBoard(ident(id), on),
   paste: (id, a, b, own, html, plain) =>
     at(id, K.create_Paste(ident(id), num(a), num(b), toDafny(own), toDafny(html), toDafny(plain))),
   /** These two need `timing.giveRefs` first. */
@@ -188,7 +191,7 @@ const systemOf = x => {
 
 const item = x => ({
   id: x.dtor_id.toNumber(), text: x.dtor_text, note: x.dtor_note,
-  done: x.dtor_done, collapsed: x.dtor_collapsed, system: systemOf(x), raw: x,
+  done: x.dtor_done, collapsed: x.dtor_collapsed, system: systemOf(x), board: Board.__default.IsBoard(x), raw: x,
 })
 
 /** What to draw. */
@@ -200,11 +203,23 @@ export function view(state) {
     rows: Array.from(api.Rows(state), r => ({
       ...item(r.dtor_item), id: keyOf(r.dtor_at, r.dtor_item.dtor_id), level: r.dtor_level.toNumber(), parent: r.dtor_parent, mirror: r.dtor_mirror, kind: fromDafny(r.dtor_kind), number: r.dtor_number.toNumber(),
     })),
+    board: api.OnBoard(state),
     hideDone: state.dtor_hideDone,
     query: fromDafny(state.dtor_query),
     cursor: getCursor(state),
     timed: clock.PageList(state).is_Some,
   }
+}
+
+/** The item that a mirror stands for, or the item itself. */
+export const original = (state, id) => Mirror.__default.OwnId(state.dtor_doc.dtor_items, ident(id)).toNumber()
+
+/** On a board, the heading of the column next to the one that an item is in, or null. */
+export function columnBeside(v, id, right) {
+  const i = v.rows.findIndex(x => x.id === id)
+  if (i < 0) return null
+  const c = option(Board.__default.Beside(_dafny.Seq.of(...v.rows.map(x => num(x.level))), num(i), right))
+  return c && v.rows[c.toNumber()].id
 }
 
 /** Whether the page itself has something to undo or redo. */
@@ -349,6 +364,10 @@ const hasKey = (state, id, key) => {
   return !!x && Outline.__default.Get(x.dtor_meta, toDafny(key)).is_Some
 }
 export const isTimed = (state, id) => hasKey(state, id, 'timed')
+export const isBoard = (state, id) => {
+  const own = original(state, id), x = state.dtor_doc.dtor_items.find(i => i.dtor_id.eq(own))
+  return !!x && Board.__default.IsBoard(x)
+}
 export const isStarred = (state, id) => hasKey(state, id, 'own-star')
 export const isOverrun = (state, id) => hasKey(state, id, 'own-overrun')
 /** The starred items and searches. */

@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.17.0 (2026-12-31)
+
+- Any item can be shown as a board, with columns and cards to drag around: type /board in it, or use its menu.
+- Your data stays as it is. A board is an ordinary part of the outline.
+
 ## 0.16.0 (2026-12-31)
 
 - Code blocks have colours, and one that begins with the word mermaid is drawn as a diagram.

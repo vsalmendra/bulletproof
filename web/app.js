@@ -17,6 +17,7 @@ import { makeSuggestions } from './suggest.js'
 import { choose } from './choose.js'
 import { releases } from './releases.js'
 import { drawCode } from './code.js'
+import { dropOnBoard, fill, fillBoard } from './board.js'
 import { makeReminders } from './remind.js'
 import { watchForUpdates, placeBefore } from './update.js'
 import { canInstall, install } from './install.js'
@@ -172,6 +173,7 @@ function makeRow(id) {
 
 // The items that the app itself adds: what they are for, and their icons.
 const systemItems = {
+  board: ['A board', 'M3.5 4h3.4v12H3.5zM8.3 4h3.4v8H8.3zM13.1 4h3.4v10h-3.4z'],
   calendar: ['The pages of your days', 'M3.5 5h13v11.5h-13zM3.5 8.5h13M7 3v3M13 3v3'],
   tracking: ['Your tracked time', 'M10 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M10 7.5V11l2.3 1.6M8 2.5h4'],
   entries: ['One item for each tracked interval', 'M7.5 5h9M7.5 10h9M7.5 15h9M3.5 5h.01M3.5 10h.01M3.5 15h.01'],
@@ -187,23 +189,24 @@ function draw() {
   const range = selectedRows(v)
   const touched = []
 
-  let at = outline.firstChild
-  const keep = new Set()
+  const keep = new Set(), list = []
   for (const x of v.rows) {
     keep.add(x.id)
     let row = rows.get(x.id)
     if (!row) { row = makeRow(x.id); rows.set(x.id, row) }
-    const own = systemItems[x.system]
-    const look = `row${x.kind ? ` k-${x.kind}` : ''}${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}${own ? ' system' : ''}`
+    const own = systemItems[x.system || (x.board ? 'board' : '')]
+    const look = `row${x.kind ? ` k-${x.kind}` : ''}${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}${x.system ? ' system' : own ? ' isboard' : ''}`
     if (row.className !== look) row.className = look
-    if (row.level !== x.level) {
+    const level = v.board ? Math.max(0, x.level - 1) : x.level
+    if (row.level !== x.level || row.inset !== level) {
       row.level = x.level
-      row.style.setProperty('--level', x.level)
+      row.inset = level
+      row.style.setProperty('--level', level)
       row.setAttribute('aria-level', x.level + 1)
     }
     const handle = row.querySelector('.handle')
-    if (row.system !== x.system) {
-      row.system = x.system
+    if (row.own !== own) {
+      row.own = own
       handle.replaceChildren(...own ? [svg(own[1])] : [])
     }
     handle.title = own ? `${own[0]}. Click to zoom in, drag to move` : x.mirror ? 'A mirror. Click to open the original, drag to move' : 'Click to zoom in, drag to move'
@@ -216,11 +219,12 @@ function draw() {
     paint(body.firstChild, x)
     drawNote(row, body, x, v.cursor)
     drawCode(body, x)
-    if (row !== at) outline.insertBefore(row, at)
-    else at = at.nextSibling
+    list.push([x, row])
     if (row.fresh) { touched.push(row); row.fresh = false }
   }
-  while (at) { const next = at.nextSibling; at.remove(); at = next }
+  document.body.classList.toggle('onboard', v.board)
+  if (v.board) fillBoard(outline, list, id => run(cmd.addIn(id)), () => run(cmd.addLast()))
+  else fill(outline, list.map(([, row]) => row))
   for (const id of rows.keys()) if (!keep.has(id)) rows.delete(id)
   growNotes(touched)
   pane.draw()
@@ -443,12 +447,31 @@ document.addEventListener('beforeinput', e => {
 
 const onRun = make => () => { syncCursor(); const t = target(); if (t) run(make(...t)) }
 
+/** On a board, moves cards to the next column, and columns past the next one. */
+function sideways(right, t = null) {
+  if (!shown.board) return
+  if (!t) syncCursor()
+  t ??= target()
+  if (!t) return
+  if (shown.rows.find(x => x.id === t[0])?.level === 0) return run((right ? cmd.moveDown : cmd.moveUp)(...t))
+  const to = core.columnBeside(shown, t[0], right)
+  if (to !== null) run(cmd.moveTo(...t, core.original(state, to), 'Last'))
+}
+/** Shows the items under an item as a board, or as a list again. */
+function toggleBoard(id) {
+  const own = core.original(state, id), on = !core.isBoard(state, own)
+  run(cmd.setBoard(own, on), { focus: false })
+  if (on && shown.title?.id !== own) zoom(own)
+}
+
 const actions = {
   enter() { const p = pageCursor(); if (p) run(cmd.enter(p.id, p.from, p.pos)) },
   indent: onRun(cmd.indent),
   outdent: onRun(cmd.outdent),
   moveUp: onRun(cmd.moveUp),
   moveDown: onRun(cmd.moveDown),
+  moveLeft: () => sideways(false),
+  moveRight: () => sideways(true),
   delete: onRun(cmd.delete),
   duplicate: onRun(cmd.duplicate),
   toggleDone: onRun(cmd.toggleDone),
@@ -579,6 +602,7 @@ const slash = [
   ['Today', 'date', () => insert(core.dayText(wall()))],
   ['Tomorrow', 'date', () => insert(core.dayText(wall() + 86400))],
   ...kinds.map(([label, kind, more]) => [label, more, () => setKind(kind, shown.cursor.id), true]),
+  ['Board', 'columns cards kanban', () => toggleBoard(shown.cursor.id)],
   ['Move to…', '', () => moveDialog()],
   ['Star', 'favourite', () => actions.star()],
   ['Zoom in', 'open', () => actions.zoomIn()],
@@ -706,6 +730,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.ctrlKey && code === 'Space') return done(() => actions.fold())
   if (altish && !shift && code === 'Period') return done(actions.zoomIn)
+  if (shown.board && shift && (mac ? e.ctrlKey && !e.metaKey && !alt : altish) && (key === 'ArrowLeft' || key === 'ArrowRight')) return done(key === 'ArrowLeft' ? actions.moveLeft : actions.moveRight)
   if ((altish && shift) || (alt && !mod && !shift)) {
     if (key === 'ArrowUp') return done(actions.moveUp)
     if (key === 'ArrowDown') return done(actions.moveDown)
@@ -1122,6 +1147,7 @@ function dragOver(e) {
     for (const id of moving) rows.get(id)?.classList.add('dragged')
   }
   press.drop = null
+  if (shown.board) return dragOnBoard(e)
   const list = [...outline.children]
   const row = list.find(r => r.getBoundingClientRect().bottom > e.clientY) ?? list.at(-1)
   let line = $('drop')
@@ -1138,6 +1164,22 @@ function dragOver(e) {
   line.style.left = left + 'px'
   line.style.width = Math.max(40, home.width - left) + 'px'
   line.style.top = (place === 'Before' ? box.top : box.bottom) - home.top - 1 + 'px'
+  if (e.clientY < 80) scrollBy(0, -12)
+  else if (e.clientY > innerHeight - 40) scrollBy(0, 12)
+}
+
+function dragOnBoard(e) {
+  const levels = shown.rows.filter(r => press.moving.has(r.id)).map(r => r.level)
+  const drop = dropOnBoard(outline, e, row => press.moving.has(idOf(row)), Math.min(...levels) === 0)
+  if (!drop) { $('drop')?.remove(); return }
+  const id = idOf(drop.row)
+  // What goes into a mirror goes to its original.
+  press.drop = { id: drop.place === 'Last' ? core.original(state, id) : id, place: drop.place }
+  const line = $('drop') ?? el('div', { id: 'drop' }), home = outline.getBoundingClientRect()
+  outline.append(line)
+  line.style.cssText = `left:${drop.left - home.left + outline.scrollLeft}px;top:${drop.top - home.top}px;width:${drop.width}px;height:${drop.height}px`
+  if (e.clientX < home.left + 30) outline.scrollBy(-12, 0)
+  else if (e.clientX > home.right - 30) outline.scrollBy(12, 0)
   if (e.clientY < 80) scrollBy(0, -12)
   else if (e.clientY > innerHeight - 40) scrollBy(0, 12)
 }
@@ -1281,6 +1323,8 @@ function rowMenu(id, anchor) {
     ...(untimed || (task && !task.untimed) ? [{ label: untimed ? 'Use the timer here' : 'No timer here', act: () => run(core.timing.toggleUntimed(id)) }] : []),
     '-',
     { label: 'Turn into…', act: () => openMenu(anchor, kinds.map(([label, kind]) => ({ label, checked: x.kind === kind, act: () => setKind(kind, ...t) }))) },
+    { label: core.isBoard(state, id) ? 'Show as a list' : 'Show as a board', act: () => toggleBoard(id) },
+    ...shown.board ? [{ label: 'Move left', keys: keys('Alt+Shift+←', '⌃⇧←'), act: () => sideways(false, t) }, { label: 'Move right', keys: keys('Alt+Shift+→', '⌃⇧→'), act: () => sideways(true, t) }] : [],
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
     { label: 'Move to…', act: () => { if (!picked.has(id)) run(cmd.setCursor({ id, field: 'text', pos: 0 })); moveDialog() } },
@@ -1307,6 +1351,7 @@ $('more').onclick = () => {
     { label: 'Clear all data…', act: startClear },
     '-',
     ...on ? [{ label: 'Go to…', keys: keys('Ctrl+J', '⌘J'), act: jumpDialog }, { label: 'Read only', checked: reading, act: () => setReading(!reading) },
+    ...shown.title && !reading ? [{ label: shown.board ? 'Show as a list' : 'Show as a board', act: () => toggleBoard(shown.title.id) }] : [],
     { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone }] : [],
     ...on && !reading ? [{ label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo }] : [],
@@ -1334,6 +1379,7 @@ function showHelp() {
     ['New item, or split at the cursor', 'Enter'], ['Indent, outdent', 'Tab, Shift+Tab'],
     ['Note', keys('Shift+Enter', '⇧↩')], ['Complete', keys('Ctrl+Enter', '⌘↩')],
     ['Move up or down', keys('Alt+Shift+↑ ↓', '⌘⇧↑ ↓')], ['Collapse, expand', keys('Ctrl+↑ ↓', '⌘↑ ↓')],
+    ['On a board: to the next column', keys('Alt+Shift+← →', '⌃⇧← →')],
     ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
     ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
     ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'], ['Go to an item, starred items', keys('Ctrl+J', '⌘J')], ['Choose a command', '/'],

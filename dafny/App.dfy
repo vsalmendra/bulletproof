@@ -3,6 +3,7 @@ include "View.dfy"
 include "Kinds.dfy"
 include "Paste.dfy"
 include "Mirror.dfy"
+include "Board.dfy"
 
 // The whole application as a state and the commands that change it. The browser
 // code sends commands here and draws the state that comes back. It has no
@@ -19,6 +20,7 @@ module App {
   import Opml
   import Mirror
   import opened Kinds
+  import Board
 
   // ----- State -----
 
@@ -268,6 +270,9 @@ module App {
     match PageRoot(a) case None => None case Some(i) => Some(a.doc.items[i])
   }
 
+  // Whether the page is a board.
+  predicate OnBoard(a: State) { match Title(a) case Some(x) => Board.IsBoard(x) case None => false }
+
   // The items above the one that is zoomed into, outermost first.
   function Crumbs(a: State): seq<Item>
     requires Good(a)
@@ -498,6 +503,8 @@ module App {
     | SetCollapsed(id: nat, collapsed: bool)
     | SetKind(x: nat, y: nat, kind: string)
     | AddLast
+    | AddIn(id: nat)
+    | SetBoard(id: nat, on: bool)
     | Paste(id: nat, a: nat, b: nat, own: string, html: string, plain: string)
     | Replace(items: seq<Item>)
     // Looking around.
@@ -702,6 +709,20 @@ module App {
     if g.hi > g.lo && s[g.hi - 1].depth == g.floor && IsEmpty(s, g.hi - 1) && !(a.hideDone && s[g.hi - 1].done) then
       a.(cursor := Caret(s[g.hi - 1].id, TextField, 0))
     else Commit(a, AddRows(a.doc, g.hi, [Blank(g.floor)]), Caret(a.doc.next, TextField, 0), NoGroup)
+  }
+
+  // A new item after the last one under row i. Under a mirror, that is where
+  // the items of the original are.
+  function OnAddIn(a: State, i: nat): (r: State)
+    requires Good(a) && i < |a.doc.items|
+    ensures Good(r)
+  {
+    var x := a.doc.items[i];
+    var d := Edits.SetCollapsed(a.doc, i, false);
+    var new_ := Caret(d.next, TextField, 0);
+    match if Mirror.IsMirror(x) then Mirror.TargetOf(a.doc.items, i) else None
+    case Some(j) => if j < |d.items| then Commit(a, AddRows(d, End(d.items, j), [Blank(d.items[j].depth + 1)]), new_, NoGroup).(at := a.at + [x.id]) else a
+    case None => if i < |d.items| then Commit(a, AddRows(d, End(d.items, i), [Blank(d.items[i].depth + 1)]), new_, NoGroup) else a
   }
 
   function OnExtend(a: State, down: bool): State
@@ -921,6 +942,8 @@ module App {
       var i := IndexOf(s, id); if i < |s| then Commit(a, Edits.SetCollapsed(a.doc, i, v), a.cursor, NoGroup) else a
     case SetKind(x, y, _) => OnRun(a, c, x, y)
     case AddLast => OnAddLast(a)
+    case AddIn(id) => var i := IndexOf(s, id); if i < |s| then OnAddIn(a, i) else a
+    case SetBoard(id, on) => var i := IndexOf(s, id); if i < |s| then Commit(a, SetItem(a.doc, i, Board.WithBoard(s[i], on)), a.cursor, NoGroup) else a
     case Paste(id, from, to, own, html, plain) =>
       var i := IndexOf(s, id); if i < |s| then OnPaste(a, i, from, to, Paste.Parse(own, html, plain)) else a
     case Replace(items) => OnReplace(a, items)

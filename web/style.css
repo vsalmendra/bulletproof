@@ -501,3 +501,38 @@ dialog .actions button:disabled { opacity: .5; cursor: default; }
 .t-word { color: hsl(262 50% 48%); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .t-quoted { color: hsl(125 40% 65%); } .t-number { color: hsl(35 75% 65%); } .t-word { color: hsl(262 75% 78%); } }
 .drawing { position: fixed; left: -3000px; top: 0; width: 1200px; height: 800px; visibility: hidden; border: 0; }
+
+/* Boards */
+.row.isboard .handle { color: var(--bullet); }
+.row.isboard .handle::before { content: none; }
+.row.isboard .handle svg { width: 16px; height: 16px; stroke-width: 1.7; border-radius: 3px; }
+.row.isboard.folded .handle, .row.isboard .handle:hover { background: radial-gradient(circle, var(--line) 0 11.5px, transparent 12px); }
+body.onboard #page { max-width: 1500px; }
+body.onboard #add { display: none; }
+.onboard #outline { position: relative; display: flex; align-items: flex-start; gap: 12px; overflow-x: auto; padding: 2px 2px 14px; }
+.column { flex: none; width: 280px; padding: 6px 8px 8px; border-radius: 10px; background: var(--wash); }
+.column > .row { font-weight: 600; margin-bottom: 4px; }
+.column .row .note { font-weight: 400; }
+.column .row { padding-right: 24px; }
+.card { margin: 0 0 8px; padding: 5px 2px 5px 4px; border-radius: 8px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgb(20 30 30 / .08); }
+.card .row { font-size: 15px; }
+.card .row.selected { border-radius: 6px; }
+/* There is no margin next to a card, so its buttons are at the right. */
+.column .row .dots { left: auto; right: 1px; }
+.column .row .fold { left: auto; right: 1px; opacity: .55; }
+.column .row.parent { padding-right: 42px; }
+.column .row.parent .dots { right: 21px; }
+.column .row .pin { left: -7px; width: 16px; }
+.column .row .task { padding: 0 2px 0 6px; gap: 5px; }
+.column .row .single { display: none; }
+.addcard, .addcolumn { padding: 5px 9px; border-radius: 7px; color: var(--soft); font-size: 14px; text-align: left; }
+.addcard { width: 100%; }
+.addcolumn { flex: none; width: 170px; padding: 11px 14px; background: var(--wash); }
+.addcard:hover, .addcolumn:hover { color: var(--ink); background: var(--line); }
+body.reading .addcard, body.reading .addcolumn { display: none; }
+@media (hover: none) and (pointer: coarse) {
+  .addcard, .addcolumn { min-height: 44px; }
+  .column .row.parent { padding-right: 8px; }
+  .column { width: min(300px, 82vw); }
+}
+@media print { .onboard #outline { flex-wrap: wrap; overflow: visible; } .addcard, .addcolumn { display: none; } }

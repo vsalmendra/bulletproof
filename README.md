@@ -28,12 +28,13 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
 
+- Show an item as a board: type `/board`, or use "Show as a board" in its menu. The items under it are columns and theirs are cards. Drag them, or move them with Alt+Shift+← → (⌃⇧← →). They stay ordinary items, which the outline shows where they were.
 - A calendar that collects every item with a date. See below.
 - Track time on projects, count down a session, and time tasks. See below.
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, boards, comments, and attachments.
+Compared to Workflowy it leaves out sharing, comments, and attachments.
 
 ## Installing it
 
@@ -155,6 +156,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Paste.dfy` | Clipboard | Pasted lines are nested exactly as their indentation shows |
 | `Format.dfy` | Styles of parts of a text | Styling a part changes that style there and nothing else. Typing keeps the styles of the text around it. The pieces that are shown add up to the text |
 | `App.dfy` | State, commands and undo | No command can make the outline invalid. Undo gives back the outline from before the last command. The cursor is always at a visible row |
+| `Board.dfy` | Boards | Making an item a board changes nothing else about it. Every row is in one column, and moving to the next column and back ends in the column where one started |
 | `Mirror.dfy` | Mirrors | After every change, each mirror has an original that exists and the same text, note and state. Making them agree never changes an original. A mirror that takes the place of a deleted original gets everything that was nested under it. No item counts twice in a timed list |
 | `Dates.dfy` | Dates and times | A date or number that is written can be read back |
 | `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step or left out, and to the first one in order. A total is the item's own time plus the totals of its children, and becomes what it is set to by hand |
