@@ -194,9 +194,9 @@ function draw() {
     growNotes([titleBox])
   } else { titleBox.replaceChildren(); delete titleBox.dataset.id }
 
-  const crumbs = [el('button', { type: 'button', className: 'home', textContent: 'Home', onclick: () => zoom(null) }),
-    el('button', { type: 'button', className: 'version', textContent: version, title: 'Release notes',
-      ariaLabel: `Version ${version}, release notes`, onclick: showReleases }), nameButton]
+  const crumbs = [el('button', { type: 'button', className: 'home', title: 'Home', ariaLabel: 'Home', onclick: () => zoom(null) }),
+    el('button', { type: 'button', className: 'version', title: 'Release notes. Beta: the app still changes and can have errors, so keep backups.',
+      ariaLabel: `Version ${version}, beta, release notes`, onclick: showReleases }, el('span', { textContent: version }), el('span', { className: 'beta', textContent: 'beta' })), nameButton]
   for (const c of v.title ? v.crumbs : []) {
     crumbs.push(el('span', { className: 'sep', textContent: '›' }),
       el('button', { type: 'button', textContent: fromDafny(c.text) || 'Untitled', onclick: () => zoom(c.id) }))
@@ -206,8 +206,9 @@ function draw() {
   pane.title(v.title ? `${fromDafny(v.title.text) || 'Untitled'} – Bulletproof` : 'Bulletproof')
 
   if (document.activeElement !== $('search') && $('search').value !== v.query) $('search').value = v.query
-  $('completed').textContent = v.hideDone ? 'Show done' : 'Hide done'
-  $('completed').title = `${v.hideDone ? 'Show' : 'Hide'} completed items (${mac ? '⌘' : 'Ctrl+'}O)`
+  $('completed').classList.toggle('off', v.hideDone)
+  $('completed').ariaLabel = `${v.hideDone ? 'Show' : 'Hide'} completed items`
+  $('completed').title = `${$('completed').ariaLabel} (${mac ? '⌘' : 'Ctrl+'}O)`
   $('empty').hidden = v.rows.length > 0
   $('empty').textContent = v.query ? 'Nothing matches this search.'
     : v.hideDone && core.count(state) > 0 ? 'Nothing to show. Completed items are hidden.' : 'Nothing here yet.'
@@ -1206,6 +1207,7 @@ function showGate(on) {
   document.body.classList.toggle('blank', on && blank())
   if (!on) { gate.replaceChildren(); return startWriting() }
   gate.replaceChildren(
+    el('img', { className: 'name', src: 'name.svg', alt: '' }),
     el('h1', { textContent: blank() ? 'Welcome to Bulletproof' : 'Connect your Google Drive' }),
     el('p', { textContent: 'Your outlines are saved in your own Google Drive, each in a folder of its own. A copy stays in this browser, so you can go on without a connection.' }),
     ...blank() ? [] : [el('p', { textContent: 'The outline below is safe in this browser. Connect to go on writing, and it is saved to your Drive too.' })],

@@ -6,7 +6,7 @@ const releases = read(), { version, notes } = releases[0]
 test('the version is next to the logo, and opens the release notes', async ({ page }) => {
   await page.goto('/')
   const button = page.locator('#crumbs').getByRole('button', { name: `Version ${version}` })
-  await expect(button).toHaveText(version)
+  await expect(button).toHaveText(version + 'beta')
   await button.click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { level: 2 })).toHaveText('Release notes')
@@ -26,6 +26,8 @@ test('on a phone the version leaves room for the path of an item', async ({ page
   await page.goto('/')
   const button = page.locator('#crumbs .version')
   await expect(button).toBeInViewport({ ratio: 1 })
+  await expect(button.getByText('beta')).toBeVisible()
+  await expect(button.getByText(version)).toBeHidden()
   await page.locator('.handle').first().click()
   await expect(page.locator('#title')).toBeVisible()
   await expect(button).toBeHidden()
