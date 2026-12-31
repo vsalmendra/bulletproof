@@ -2,7 +2,7 @@
 // The numbers come from the Dafny code.
 import * as core from './core.js'
 import { command as cmd, timing } from './core.js'
-import { $, el, svg } from './dom.js'
+import { $, el, narrow, svg } from './dom.js'
 
 // Those that are solid are filled.
 const icons = {
@@ -23,6 +23,7 @@ export function makePane(page) {
   const box = $('pane')
   let prefs = { open: false, minutes: false, period: 'Today', log: false, report: innerWidth > 900 }
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS))) } catch { /* start with the defaults */ }
+  if (narrow()) prefs.open = false // it would cover the outline
   const set = change => {
     Object.assign(prefs, change)
     try { localStorage.setItem(PREFS, JSON.stringify(prefs)) } catch { /* reported for the outline */ }
@@ -350,6 +351,7 @@ export function makePane(page) {
       if (prefs.open) page.opened()
       box.hidden = !prefs.open
       document.body.classList.toggle('withpane', prefs.open || page.calendarOpen)
+      $('shade').hidden = !(prefs.open || page.calendarOpen)
       $('clock').setAttribute('aria-expanded', prefs.open)
       $('clock').classList.toggle('on', !!(p.tracking || p.session || p.timing))
       if (prefs.open) {
@@ -370,7 +372,7 @@ export function makePane(page) {
     /** Draws soon. Used while typing, which should not wait for this. */
     later() { clearTimeout(waiting); waiting = setTimeout(() => this.draw(), 250) },
     /** Opens the pane when the page is a timed list. */
-    arrived() { if (p.list && !prefs.open) { set({ open: true }); this.draw() } },
+    arrived() { if (p.list && !prefs.open && !narrow()) { set({ open: true }); this.draw() } },
     close() { if (prefs.open) { set({ open: false }); this.draw() } },
     toggle() { set({ open: !prefs.open }); this.draw() },
     space() {

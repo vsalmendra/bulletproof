@@ -1,4 +1,6 @@
 // Helpers for making page elements.
+/** Whether the page is as narrow as a phone. Panes come up from the bottom then. */
+export const narrow = () => matchMedia('(max-width: 640px)').matches
 export const $ = id => document.getElementById(id)
 
 export const el = (tag, props = {}, ...kids) => {

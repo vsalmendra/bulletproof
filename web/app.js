@@ -18,7 +18,7 @@ import { choose } from './choose.js'
 import { releases } from './releases.js'
 import { watchForUpdates, placeBefore } from './update.js'
 import { canInstall, install } from './install.js'
-import { $, el, svg } from './dom.js'
+import { $, el, narrow, svg } from './dom.js'
 
 const mac = /Mac|iPhone|iPad/.test(navigator.platform)
 const outline = $('outline')
@@ -249,6 +249,7 @@ function draw() {
   pane.title(v.title ? `${fromDafny(v.title.text) || 'Untitled'} – Bulletproof` : 'Bulletproof')
 
   if (document.activeElement !== $('search') && $('search').value !== v.query) $('search').value = v.query
+  showSearch()
   $('completed').classList.toggle('off', v.hideDone)
   $('completed').ariaLabel = `${v.hideDone ? 'Show' : 'Hide'} completed items`
   $('completed').title = `${$('completed').ariaLabel} (${mac ? '⌘' : 'Ctrl+'}O)`
@@ -322,9 +323,18 @@ function placeCursor() {
   reveal(box)
 }
 
+/** How much of the page is behind a keyboard on the screen. Some browsers make
+    the page smaller instead, and then it is nothing. */
+function covered() {
+  const v = visualViewport
+  return !v || v.scale > 1.01 ? 0 : Math.max(0, Math.round(innerHeight - v.offsetTop - v.height))
+}
+const lift = () => document.documentElement.style.setProperty('--keyboard', `${covered()}px`)
+for (const type of ['resize', 'scroll']) visualViewport?.addEventListener(type, lift)
+
 function reveal(box) {
   const r = box.getBoundingClientRect()
-  const bottom = (visualViewport?.height ?? innerHeight) - 56
+  const bottom = innerHeight - covered() - 56
   if (r.top < 56) scrollBy(0, r.top - 70)
   else if (r.bottom > bottom) scrollBy(0, Math.min(r.bottom - bottom + 14, r.top - 70))
 }
@@ -466,7 +476,11 @@ const actions = {
   zoomOut() { if (shown.title) run(cmd.zoomOut()) },
   home() { zoom(null) },
   hideDone() { syncCursor(); run(cmd.toggleHideDone()) },
-  search() { $('search').focus(); $('search').select() },
+  search() { document.body.classList.add('searching'); $('search').focus(); $('search').select() },
+  itemMenu() {
+    const t = target()
+    if (t && shown.rows.some(r => r.id === t[1])) { syncCursor(); rowMenu(t[1], document.querySelector('#touchbar [data-do=itemMenu]')) }
+  },
   star() { syncCursor(); const t = target(); if (t) run(core.timing.toggleStar(t[1])) },
   move: moveDialog,
   jump: jumpDialog,
@@ -943,6 +957,7 @@ document.addEventListener('pointerdown', e => {
   if (handle) {
     e.preventDefault()
     press = { id: idOf(handle), x: e.clientX, y: e.clientY, pointer: e.pointerId, drag: false }
+    if (e.pointerType !== 'mouse' && handle.closest('#outline')) press.hold = setTimeout(() => { const { id } = press; endDrag(); held = true; syncCursor(); rowMenu(id, handle) }, HOLD)
     return
   }
   const text = e.target.closest('#outline .text')
@@ -981,7 +996,16 @@ document.addEventListener('pointerup', e => {
 })
 document.addEventListener('pointercancel', () => { sweep = null; endDrag() })
 
+const HOLD = 500 // a finger that rests on a bullet for this long opens its menu
+// Lifting it is not a click on what the menu put under it.
+let held = false
+document.addEventListener('pointerdown', () => { held = false }, true)
+document.addEventListener('click', e => { if (held) { held = false; e.preventDefault(); e.stopPropagation() } }, true)
+// The browser has a menu of its own for that.
+document.addEventListener('contextmenu', e => { if (e.pointerType !== 'mouse' && e.target.closest?.('.handle')) e.preventDefault() })
+
 function endDrag() {
+  clearTimeout(press?.hold)
   press = null
   $('drop')?.remove()
   outline.querySelectorAll('.dragged').forEach(r => r.classList.remove('dragged'))
@@ -992,6 +1016,7 @@ function dragOver(e) {
   if (!press.drag) {
     if (reading || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return
     press.drag = true
+    clearTimeout(press.hold)
     // Dragging one of the selected items drags all of them.
     const picked = selectedRows(shown)
     const c = shown.cursor
@@ -1062,7 +1087,15 @@ $('search').addEventListener('input', () => {
   clearTimeout(searchWait)
   searchWait = setTimeout(search, core.count(state) > 3000 ? 250 : 60)
 })
+/** On a narrow page the search is behind an icon while it is not used. */
+function showSearch() {
+  document.body.classList.toggle('searching', document.activeElement === $('search') || $('search').value !== '')
+}
+$('search').addEventListener('blur', showSearch)
+$('find').onclick = actions.search
+$('unfind').onclick = () => { $('search').value = ''; search(); $('search').blur(); showSearch() }
 $('search').addEventListener('focus', () => {
+  showSearch()
   // An item stays visible during a search while it is being edited.
   if (shown.cursor) { state = core.step(state, cmd.setCursor(null)); draw() }
 })
@@ -1167,7 +1200,7 @@ $('more').onclick = () => {
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo }] : [],
     ...on ? ['-'] : [],
     { label: 'Keyboard shortcuts', keys: keys('Ctrl+/', '⌘/'), act: showHelp },
-    { label: 'Release notes', act: showReleases },
+    { label: `Release notes (${version})`, act: showReleases },
     ...canInstall() ? [{ label: 'Install as an app…', act: install }] : [],
     { label: 'About Bulletproof', href: 'about.html' },
     { label: 'Privacy policy', href: 'privacy.html' },
@@ -1676,6 +1709,8 @@ const around = {
   today: () => Math.floor(wall() / 86400),
   // One pane is open at a time.
   opened() { calendar.set(false) },
+  /** After going somewhere from a pane that covers the page. */
+  went() { if (narrow()) closePanes() },
   get calendarOpen() { return calendar.open },
   get reading() { return reading },
   /** Asks for more time for a task, also while the pane is closed. */
@@ -1688,6 +1723,8 @@ const around = {
 }
 const calendar = makeCalendar(around)
 const pane = makePane(around)
+function closePanes() { calendar.set(false); pane.close(); pane.draw() }
+$('shade').onclick = closePanes
 $('days').onclick = () => {
   const open = !calendar.open
   if (open) pane.close()
@@ -1861,7 +1898,7 @@ function goBack(place) {
   if (place.query) state = core.step(state, cmd.search(place.query))
   if (place.cursor) state = core.step(state, cmd.setCursor({ ...place.cursor, id: asKey(place.cursor.id) }))
   draw()
-  if (place.calendar) $('days').click()
+  if (place.calendar && !narrow()) $('days').click()
   if (place.focus) placeCursor()
   scrollTo(0, place.scroll)
 }
