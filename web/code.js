@@ -35,11 +35,7 @@ function diagram(code) {
       const f = await (frame ??= start()), id = ++asked
       const { svg, error } = await new Promise(yes => { answers.set(id, yes); f.contentWindow.postMessage({ id, code, dark }, location.origin) })
       if (error) throw new Error(error)
-      // An image needs a size of its own.
-      const d = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement, [, , w, h] = d.getAttribute('viewBox').split(/[\s,]+/).map(Number)
-      d.setAttribute('width', Math.ceil(w))
-      d.setAttribute('height', Math.ceil(h))
-      return URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(d)], { type: 'image/svg+xml' }))
+      return URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
     })())
     drawn.get(key).catch(() => drawn.delete(key))
   }
