@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.10.0 (2026-12-31)
+
+- Items can be headings, to-dos with a box to tick, numbered items, quotes, code blocks and dividers. Type / and the name, or choose "Turn into…" in the menu of an item.
+
 ## 0.9.0 (2026-12-31)
 
 - Type / in an item to choose a command, such as a date, a note or "Move to…".

@@ -89,6 +89,7 @@ module View {
     ensures fresh(v) && v.Length == hi - lo
     ensures forall j :: lo <= j < hi ==> (v[j - lo] <==> Leads(s, lo, hi, hideDone, q, j))
   {
+    hide Open, Stops;
     var o := OpenRows(s, lo, hi, hideDone, false);
     v := new bool[hi - lo](_ => false);
     // Rows above j lead to a match below exactly if they are shallower than

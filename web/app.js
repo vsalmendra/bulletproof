@@ -134,6 +134,21 @@ function drawNote(row, body, item, cursor) {
   if (note.value !== s) { note.value = s; row.fresh = true }
 }
 
+/** What stands before the text: the box of a to-do, or a number. */
+function drawLead(row, body, x) {
+  let lead = row.querySelector('.lead')
+  const want = x.kind === 'todo' ? 'BUTTON' : x.kind === 'number' ? 'SPAN' : ''
+  if (lead && lead.tagName !== want) { lead.remove(); lead = null }
+  if (!want) return
+  if (!lead) {
+    lead = want === 'BUTTON' ? el('button', { type: 'button', className: 'lead', tabIndex: -1 }, svg('m5.5 10.5 3 3 6-7')) : el('span', { className: 'lead' })
+    if (want === 'BUTTON') lead.setAttribute('role', 'checkbox')
+    body.before(lead)
+  }
+  if (want === 'SPAN') { if (lead.textContent !== `${x.number}.`) lead.textContent = `${x.number}.` }
+  else { lead.disabled = reading; lead.ariaLabel = 'Done'; lead.setAttribute('aria-checked', x.done) }
+}
+
 const canGrow = CSS.supports('field-sizing', 'content')
 function growNotes(list) {
   if (canGrow) return
@@ -177,7 +192,7 @@ function draw() {
     let row = rows.get(x.id)
     if (!row) { row = makeRow(x.id); rows.set(x.id, row) }
     const own = systemItems[x.system]
-    const look = `row${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}${own ? ' system' : ''}`
+    const look = `row${x.kind ? ` k-${x.kind}` : ''}${x.mirror ? ' mirror' : ''}${x.done ? ' done' : ''}${x.parent ? ' parent' : ''}${x.parent && x.collapsed ? ' folded' : ''}${range.has(x.id) ? ' selected' : ''}${own ? ' system' : ''}`
     if (row.className !== look) row.className = look
     if (row.level !== x.level) {
       row.level = x.level
@@ -195,6 +210,7 @@ function draw() {
     fold.setAttribute('aria-label', x.collapsed ? 'Expand' : 'Collapse')
     fold.setAttribute('aria-expanded', !x.collapsed)
     const body = row.querySelector('.body')
+    drawLead(row, body, x)
     paint(body.firstChild, x)
     drawNote(row, body, x, v.cursor)
     if (row !== at) outline.insertBefore(row, at)
@@ -509,12 +525,24 @@ function jumpDialog() {
   })
 }
 
+/** What an item can be. */
+const kinds = [
+  ['Heading 1', 'h1', 'title'], ['Heading 2', 'h2', 'title'], ['Heading 3', 'h3', 'title'], ['To-do', 'todo', 'todo task checkbox'],
+  ['Numbered item', 'number', 'list ordered'], ['Quote', 'quote', ''], ['Code block', 'code', 'program'], ['Divider', 'divider', 'line'], ['Ordinary item', '', 'plain bullet'],
+]
+/** Makes items something else. The code of a code block is its note. */
+function setKind(kind, x, y = x) {
+  run(cmd.setKind(x, y, kind))
+  if (kind === 'code' && x === y) run(cmd.setCursor({ id: x, field: 'note', pos: 1e9 }))
+}
+
 /** What can be chosen after typing "/" in an item. */
 const slash = [
   ['Complete', '', () => actions.toggleDone()],
   ['Note', 'description', () => run(cmd.setCursor({ id: shown.cursor.id, field: 'note', pos: 1e9 }))],
   ['Today', 'date', () => insert(core.dayText(wall()))],
   ['Tomorrow', 'date', () => insert(core.dayText(wall() + 86400))],
+  ...kinds.map(([label, kind, more]) => [label, more, () => setKind(kind, shown.cursor.id), true]),
   ['Move to…', '', () => moveDialog()],
   ['Star', 'favourite', () => actions.star()],
   ['Zoom in', 'open', () => actions.zoomIn()],
@@ -540,7 +568,7 @@ function insert(s) {
 /** After "/", suggests commands. The text that was typed for it goes away. */
 function suggestCommands(box, text, typed, end) {
   const id = idOf(box), start = end - typed[1].length - 1, want = typed[1].toLowerCase()
-  const list = slash.filter(([name, more]) => `${name} ${more}`.toLowerCase().split(' ').some(w => w.startsWith(want)) || name.toLowerCase().startsWith(want))
+  const list = slash.filter(([name, more, , row]) => !(row && box.parentNode === titleBox) && (`${name} ${more}`.toLowerCase().split(' ').some(w => w.startsWith(want)) || name.toLowerCase().startsWith(want)))
   suggest.show(list.map(([label, , act]) => ({ label, act })), caretSpot(box), x => {
     lastTyped = 0
     const rest = text.slice(0, start) + text.slice(end)
@@ -647,7 +675,10 @@ document.addEventListener('keydown', e => {
   if (altish && shift && code === 'KeyD') return done(actions.duplicate)
   if (altish && shift && code === 'KeyM') return done(actions.copyMirror)
   if (key === 'Tab' && !mod && !alt) {
-    if (p?.field === 'note') return
+    if (p?.field === 'note') {
+      if (!shift && p.box.closest('.k-code')) done(() => document.execCommand('insertText', false, '  '))
+      return
+    }
     return done(shift ? actions.outdent : actions.indent)
   }
 
@@ -809,7 +840,7 @@ function suggestTags() {
   const [a, b] = inSearch ? [box.selectionStart, box.selectionEnd] : caretIn(box)
   const mirror = !inSearch && a === b && text.slice(0, b).match(/\(\(([^()]*)$/)
   if (mirror) return suggestMirrors(box, text, mirror, b)
-  const command = !inSearch && a === b && text.slice(0, b).match(/(?:^|\s)\/([a-z ]{0,20})$/i)
+  const command = !inSearch && a === b && text.slice(0, b).match(/(?:^|\s)\/([a-z0-9 -]{0,20})$/i)
   if (command && !command[1].startsWith(' ')) return suggestCommands(box, text, command, b)
   const from = a === b ? core.tagStart(text, core.toPoints(text, b)) : null
   if (from === null) return suggest.hide()
@@ -997,6 +1028,8 @@ document.addEventListener('click', e => {
     syncCursor()
     return run(cmd.setCollapsed(id, !shown.rows.find(r => r.id === id).collapsed), { focus: false })
   }
+  const box = e.target.closest('button.lead')
+  if (box) { const id = idOf(box); syncCursor(); return run(cmd.toggleDone(id, id), { focus: false }) }
   const dots = e.target.closest('.dots')
   if (dots) return rowMenu(idOf(dots), dots)
   if (!e.shiftKey && getSelection().isCollapsed) {
@@ -1103,6 +1136,7 @@ function rowMenu(id, anchor) {
     ...(task && !task.untimed ? [{ label: 'Edit time…', act: () => editTime(id) }, { label: 'Single task or steps', act: () => run(core.timing.toggleSingle(id)) }] : []),
     ...(untimed || (task && !task.untimed) ? [{ label: untimed ? 'Use the timer here' : 'No timer here', act: () => run(core.timing.toggleUntimed(id)) }] : []),
     '-',
+    { label: 'Turn into…', act: () => openMenu(anchor, kinds.map(([label, kind]) => ({ label, checked: x.kind === kind, act: () => setKind(kind, ...t) }))) },
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
     { label: 'Move to…', act: () => { if (!picked.has(id)) run(cmd.setCursor({ id, field: 'text', pos: 0 })); moveDialog() } },

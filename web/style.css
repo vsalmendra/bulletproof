@@ -107,6 +107,24 @@ body.reading #add { display: none; }
 #add:hover { color: var(--ink); background: var(--wash); }
 #page footer { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; font-size: 13px; line-height: 20px; color: var(--soft); }
 
+/* What items can be */
+.lead { flex: none; height: var(--lh); }
+span.lead { min-width: 22px; padding: 0 4px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+button.lead { display: grid; place-items: center; width: 26px; }
+button.lead svg { width: 17px; height: 17px; padding: 1px; border: 1.5px solid var(--soft); border-radius: 4px; stroke: transparent; stroke-width: 2.6; }
+button.lead:hover svg { border-color: var(--accent); }
+.row.done button.lead svg { background: var(--accent); border-color: var(--accent); stroke: var(--paper); }
+.k-h1 > .body > .text { font-size: 23px; font-weight: 680; }
+.k-h2 > .body > .text { font-size: 19px; font-weight: 680; }
+.k-h3 > .body > .text { font-weight: 700; }
+.k-h1, .k-h2 { margin-top: 8px; }
+.k-quote > .body { border-left: 3px solid var(--faint); padding-left: 11px; margin-left: 4px; }
+.k-quote > .body > .text { font-style: italic; }
+.k-code > .body > .text { font-size: 13px; color: var(--soft); }
+.k-code > .body > .note { margin: 2px 0 4px; padding: 9px 12px; border-radius: 7px; background: var(--wash); color: var(--ink); font: 13.5px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }
+.k-divider > .body > .text:not(:focus) { background: linear-gradient(var(--faint), var(--faint)) center / 100% 1px no-repeat; }
+.k-divider > .body > .text:focus { box-shadow: inset 0 -1px var(--faint); }
+
 /* Before Google Drive is connected */
 #gate { max-width: 560px; margin: 24px auto 40px; }
 img.name { display: block; height: 42px; }

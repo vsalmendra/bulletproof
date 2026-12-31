@@ -97,6 +97,8 @@ export const command = {
   duplicate: (x, y) => at(x, K.create_Duplicate(ident(x), ident(y))),
   toggleDone: (x, y) => at(x, K.create_ToggleDone(ident(x), ident(y))),
   setCollapsed: (id, v) => K.create_SetCollapsed(ident(id), v),
+  /** What items are: h1, h2, h3, todo, number, quote, code, divider, or '' for ordinary ones. */
+  setKind: (x, y, kind) => at(x, K.create_SetKind(ident(x), ident(y), toDafny(kind))),
   addLast: () => K.create_AddLast(),
   paste: (id, a, b, own, html, plain) =>
     at(id, K.create_Paste(ident(id), num(a), num(b), toDafny(own), toDafny(html), toDafny(plain))),
@@ -194,7 +196,7 @@ export function view(state) {
     title: title && item(title),
     crumbs: Array.from(api.Crumbs(state), item),
     rows: Array.from(api.Rows(state), r => ({
-      ...item(r.dtor_item), id: keyOf(r.dtor_at, r.dtor_item.dtor_id), level: r.dtor_level.toNumber(), parent: r.dtor_parent, mirror: r.dtor_mirror,
+      ...item(r.dtor_item), id: keyOf(r.dtor_at, r.dtor_item.dtor_id), level: r.dtor_level.toNumber(), parent: r.dtor_parent, mirror: r.dtor_mirror, kind: fromDafny(r.dtor_kind), number: r.dtor_number.toNumber(),
     })),
     hideDone: state.dtor_hideDone,
     query: fromDafny(state.dtor_query),

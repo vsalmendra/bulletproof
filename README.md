@@ -14,10 +14,11 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Collapse and expand, zoom into any item, breadcrumbs, and the browser's back button.
 - Complete items, and hide completed ones.
 - Bold, italic, underline, strikethrough, code, links, and highlight and text colours, for selected text or several items. Formatting is kept when text is pasted, split, joined and backed up.
+- Headings, to-dos with a box to tick, numbered items, quotes, code blocks and dividers: type `/` and the name, or choose "Turn into…" in the menu of an item. Enter after a to-do or a numbered item makes another one, and Backspace at the start makes it an ordinary item. The code of a code block is its note. Other applications get all of these as ordinary items.
 - Notes under an item. Notes have no formatting.
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Mirrors: the same item in several places. See below.
-- Search that ignores case, in Latin, Greek and Cyrillic. All words have to be there, in any order. `milk OR bread` finds either, `-milk` leaves out what has the word, `"fresh milk"` finds exactly that, `is:complete` completed items (also while they are hidden), `has:note` items with a note, and `shop > milk` what is somewhere under an item with "shop". `-` works before all of them, and `shop >` finds everything under "shop".
+- Search that ignores case, in Latin, Greek and Cyrillic. All words have to be there, in any order. `milk OR bread` finds either, `-milk` leaves out what has the word, `"fresh milk"` finds exactly that, `is:complete` completed items (also while they are hidden), `is:todo` to-dos, `has:note` items with a note, and `shop > milk` what is somewhere under an item with "shop". `-` works before all of them, and `shop >` finds everything under "shop".
 - "Read only" in the menu shows the outline without letting anything change by accident. A tap on an item then does not open the keyboard of a phone. The setting belongs to the browser. Timers go on, and other devices still send their changes.
 - When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running.
 - Undo and redo for everything, including a restore. The history is still there after a reload, and only takes back your own changes and not those of other tabs and devices.
@@ -29,7 +30,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, boards, headings and other item types, comments, attachments, and links to items.
+Compared to Workflowy it leaves out sharing, boards, comments, attachments, and links to items.
 
 ## Installing it
 
@@ -141,6 +142,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Outline.dfy` | Items and how they nest | Inserting and removing never changes how other items are nested |
 | `Edits.dfy` | Every change to an outline | The result is always a valid outline. Moving, indenting and outdenting keep every item and its content |
 | `Search.dfy` | What a search asks for, and which items it finds | `a > b` finds exactly the items that match b and are nested under one that matches a |
+| `Kinds.dfy` | What an item is: a heading, a to-do and so on | Changing it changes nothing else of the item. What a newer version stored is kept |
 | `View.dfy` | What is on screen | A row is listed exactly when no folded or hidden item contains it, or, in a search, when it matches or leads to a match |
 | `Markup.dfy`, `Opml.dfy` | Backup format | Reading a written outline gives back every item, with its text, note, state, metadata and place |
 | `Paste.dfy` | Clipboard | Pasted lines are nested exactly as their indentation shows |
