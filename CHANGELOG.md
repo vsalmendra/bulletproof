@@ -2,6 +2,12 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.9.0 (2026-12-31)
+
+- Type / in an item to choose a command, such as a date, a note or "Move to…".
+- Move items to another place by typing part of its name, with "Move to…".
+- The star in the bar (Ctrl+J, ⌘J) goes to any item by its name, and lists the items and searches that you gave a star.
+
 ## 0.8.0 (2026-12-31)
 
 - Search understands OR, -word, "exact words", is:complete, has:note, and shop > milk for milk somewhere under shop.

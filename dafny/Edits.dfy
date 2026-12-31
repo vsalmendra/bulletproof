@@ -256,9 +256,9 @@ module Edits {
     case Some(n) => Move(d, b, e, End(d.items, n) - (e - b), d.items[b].depth)
   }
 
-  datatype Place = Before | Following | Inside
+  datatype Place = Before | Following | Inside | Last
 
-  // Drag and drop: next to row t or as its first child.
+  // Drag and drop: next to row t, or as its first or its last child.
   function MoveNextTo(d: Doc, b: nat, e: nat, t: nat, place: Place): (r: Doc)
     requires Valid(d) && Block(d.items, b, e) && t < |d.items|
     ensures Valid(r)
@@ -266,7 +266,7 @@ module Edits {
   {
     if b <= t < e then d
     else
-      var d1 := if place.Inside? then SetCollapsed(d, t, false) else d;
+      var d1 := if place.Inside? || place.Last? then SetCollapsed(d, t, false) else d;
       var rest := Remove(d1.items, b, e);
       RemoveWF(d1.items, b, e);
       var t' := if t < b then t else t - (e - b);
@@ -274,6 +274,7 @@ module Edits {
       case Before => Move(d1, b, e, t', rest[t'].depth)
       case Following => Move(d1, b, e, End(rest, t'), rest[t'].depth)
       case Inside => Move(d1, b, e, t' + 1, rest[t'].depth + 1)
+      case Last => Move(d1, b, e, End(rest, t'), rest[t'].depth + 1)
   }
 
   // Each of the five ways to move keeps everything the person wrote.
@@ -322,7 +323,7 @@ module Edits {
     ensures Contents(MoveNextTo(d, b, e, t, place).items) == Contents(d.items)
   {
     if b <= t < e { return; }
-    var d1 := if place.Inside? then SetCollapsed(d, t, false) else d;
+    var d1 := if place.Inside? || place.Last? then SetCollapsed(d, t, false) else d;
     SetCollapsedContents(d, t, false);
     var rest := Remove(d1.items, b, e);
     RemoveWF(d1.items, b, e);
@@ -331,6 +332,7 @@ module Edits {
     case Before => MoveKeepsContents(d1, b, e, t', rest[t'].depth);
     case Following => MoveKeepsContents(d1, b, e, End(rest, t'), rest[t'].depth);
     case Inside => MoveKeepsContents(d1, b, e, t' + 1, rest[t'].depth + 1);
+    case Last => MoveKeepsContents(d1, b, e, End(rest, t'), rest[t'].depth + 1);
   }
 
   // After Tab, the item is nested under the sibling that was above it.

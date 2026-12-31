@@ -14,6 +14,7 @@ import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
+import { choose } from './choose.js'
 import { releases } from './releases.js'
 import { watchForUpdates, placeBefore } from './update.js'
 import { canInstall, install } from './install.js'
@@ -157,6 +158,7 @@ const systemItems = {
   calendar: ['The pages of your days', 'M3.5 5h13v11.5h-13zM3.5 8.5h13M7 3v3M13 3v3'],
   tracking: ['Your tracked time', 'M10 4.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13M10 7.5V11l2.3 1.6M8 2.5h4'],
   entries: ['One item for each tracked interval', 'M7.5 5h9M7.5 10h9M7.5 15h9M3.5 5h.01M3.5 10h.01M3.5 15h.01'],
+  searches: ['Your starred searches, one in each item', 'M10 3.5l2 4.3 4.7.5-3.5 3.2 1 4.7-4.2-2.4-4.2 2.4 1-4.7-3.5-3.2 4.7-.5z'],
   sessions: ['One item for each session', 'M5 3h10M5 17h10M6 3c0 4 3 5 4 7-1 2-4 3-4 7M14 3c0 4-3 5-4 7 1 2 4 3 4 7'],
 }
 
@@ -449,6 +451,102 @@ const actions = {
   home() { zoom(null) },
   hideDone() { syncCursor(); run(cmd.toggleHideDone()) },
   search() { $('search').focus(); $('search').select() },
+  star() { syncCursor(); const t = target(); if (t) run(core.timing.toggleStar(t[1])) },
+  move: moveDialog,
+  jump: jumpDialog,
+}
+
+const nameOf = x => fromDafny(x.text) || 'Untitled'
+const pathOf = x => x.path.map(nameOf).join(' › ')
+
+/** Moves what is selected to another place, which is chosen by its name. */
+function moveDialog() {
+  syncCursor()
+  const c = shown.cursor, t = target()
+  if (!t || !boxOf(t[1])?.closest('.row')) return
+  const top = selectedRows('anchor' in c ? shown : { ...shown, cursor: { anchor: t[0], head: t[1] } })
+  const moving = [...top].flatMap(key => core.under(state, key))
+  const name = t[0] === t[1] ? `“${nameOf(shown.rows.find(r => r.id === t[0]))}”` : 'these items'
+  const go = (to, place, where) => {
+    run(cmd.moveTo(...t, to, place))
+    notice('moved', `Moved to ${where}.`, [['Go there', () => zoom(place === 'Last' ? to : null)], ['Undo', actions.undo]])
+    clearTimeout(movedWait)
+    movedWait = setTimeout(() => clearNotice('moved'), 8000)
+  }
+  const root = core.lastRoot(state, moving)
+  choose(ask, {
+    title: `Move ${name} to`, placeholder: 'Part of the name of an item',
+    list: q => [
+      ...root !== null && 'home top level'.includes(q.toLowerCase()) ? [{ label: 'Home', detail: 'At the end of the top level', act: () => go(root, 'Following', 'the end of the top level') }] : [],
+      ...(q ? core.choices(state, q, moving, 30) : core.stars(state).items.filter(x => !moving.includes(x.id)))
+        .map(x => ({ label: nameOf(x), detail: pathOf(x), act: () => go(x.id, 'Last', `“${nameOf(x)}”`) })),
+    ],
+  })
+}
+let movedWait = 0
+
+const sign = d => { const s = svg(d); s.classList.add('sign'); return s }
+const STAR = systemItems.searches[1], GLASS = 'M9 3.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11M13 13l4 4'
+
+/** Goes to an item by its name, and lists what is starred. */
+function jumpDialog() {
+  search() // what was typed just now
+  const { title, query } = shown
+  const starred = title && core.isStarred(state, title.id), kept = query && core.stars(state).searches.includes(query.trim())
+  choose(ask, {
+    title: 'Go to', placeholder: 'Part of the name of an item', none: 'Type the name of an item. Items and searches with a star show here.',
+    list: q => {
+      const all = core.stars(state), has = s => q.toLowerCase().split(/\s+/).every(w => s.toLowerCase().includes(w))
+      const items = all.items.filter(x => has(nameOf(x))), known = new Set(items.map(x => x.id))
+      return [
+        ...items.map(x => ({ label: nameOf(x), detail: pathOf(x), sign: sign(STAR), act: () => zoom(x.id) })),
+        ...all.searches.filter(has).map(s => ({ label: s, detail: 'Search', sign: sign(GLASS), act: () => { zoom(null); run(cmd.search(s), { focus: false }) } })),
+        ...(q ? core.choices(state, q, [], 30) : []).filter(x => !known.has(x.id) && x.path.at(-1)?.system !== 'searches').map(x => ({ label: nameOf(x), detail: pathOf(x), act: () => zoom(x.id) })),
+      ]
+    },
+    extra: reading ? [] : query ? [[kept ? 'Take the star off this search' : 'Star this search', () => run(core.timing.toggleSearch(query), { focus: false })]]
+      : title ? [[starred ? 'Take the star off this page' : 'Star this page', () => run(core.timing.toggleStar(title.id), { focus: false })]] : [],
+  })
+}
+
+/** What can be chosen after typing "/" in an item. */
+const slash = [
+  ['Complete', '', () => actions.toggleDone()],
+  ['Note', 'description', () => run(cmd.setCursor({ id: shown.cursor.id, field: 'note', pos: 1e9 }))],
+  ['Today', 'date', () => insert(core.dayText(wall()))],
+  ['Tomorrow', 'date', () => insert(core.dayText(wall() + 86400))],
+  ['Move to…', '', () => moveDialog()],
+  ['Star', 'favourite', () => actions.star()],
+  ['Zoom in', 'open', () => actions.zoomIn()],
+  ['Duplicate', 'copy', () => actions.duplicate()],
+  ['Copy as mirror', '', () => actions.copyMirror()],
+  ['Mirror of an item', 'insert', () => insert('((')],
+  ['Collapse', 'fold', () => actions.fold(true)],
+  ['Expand', 'unfold', () => actions.fold(false)],
+  ['Timed tasks', 'use timer', () => run(core.timing.toggleTimed(shown.cursor.id))],
+  ['Go to…', 'jump', () => jumpDialog()],
+  ['Delete', 'remove', () => actions.delete()],
+]
+
+/** Puts a text at the cursor. */
+function insert(s) {
+  const p = pageCursor()
+  if (!p) return
+  const text = p.box.textContent, before = text.slice(0, p.a) + s
+  run(cmd.setText(p.id, before + text.slice(p.b), core.toPoints(before, before.length), false))
+  suggestTags()
+}
+
+/** After "/", suggests commands. The text that was typed for it goes away. */
+function suggestCommands(box, text, typed, end) {
+  const id = idOf(box), start = end - typed[1].length - 1, want = typed[1].toLowerCase()
+  const list = slash.filter(([name, more]) => `${name} ${more}`.toLowerCase().split(' ').some(w => w.startsWith(want)) || name.toLowerCase().startsWith(want))
+  suggest.show(list.map(([label, , act]) => ({ label, act })), caretSpot(box), x => {
+    lastTyped = 0
+    const rest = text.slice(0, start) + text.slice(end)
+    run(cmd.setText(id, rest, core.toPoints(rest, start), false))
+    x.act()
+  }, 0)
 }
 
 function zoom(id, focus = false) {
@@ -513,6 +611,7 @@ document.addEventListener('keydown', e => {
     if (code === 'KeyS' && !shift) return done(() => store.flush())
     if (key === "'") return done(actions.home)
     if (key === '/') return done(showHelp)
+    if (code === 'KeyJ' && !shift) return done(jumpDialog)
   }
   if (altish && !shift && code === 'Comma') return done(actions.zoomOut)
   if (e.target === $('search')) return searchKey(e)
@@ -710,6 +809,8 @@ function suggestTags() {
   const [a, b] = inSearch ? [box.selectionStart, box.selectionEnd] : caretIn(box)
   const mirror = !inSearch && a === b && text.slice(0, b).match(/\(\(([^()]*)$/)
   if (mirror) return suggestMirrors(box, text, mirror, b)
+  const command = !inSearch && a === b && text.slice(0, b).match(/(?:^|\s)\/([a-z ]{0,20})$/i)
+  if (command && !command[1].startsWith(' ')) return suggestCommands(box, text, command, b)
   const from = a === b ? core.tagStart(text, core.toPoints(text, b)) : null
   if (from === null) return suggest.hide()
   const start = core.toUnits(text, from), typed = text.slice(start, b).toLowerCase()
@@ -726,7 +827,7 @@ const caretSpot = box => getSelection().getRangeAt(0).getClientRects()[0] ?? box
 /** After "((", suggests items to put a mirror of here. */
 function suggestMirrors(box, text, typed, end) {
   const id = idOf(box), start = typed.index
-  const list = core.choices(state, typed[1], id, 8)
+  const list = core.choices(state, typed[1], [id], 8)
   suggest.show(list.map(x => ({ label: fromDafny(x.text), detail: fromDafny(x.path.at(-1)?.text ?? []), id: x.id })), caretSpot(box), x => {
     lastTyped = 0
     const rest = text.slice(0, start) + text.slice(end)
@@ -913,6 +1014,7 @@ document.addEventListener('dragstart', e => { if (e.target.closest?.('#outline, 
 $('add').onclick = () => run(cmd.addLast())
 $('completed').onclick = actions.hideDone
 $('reading').onclick = () => setReading(false)
+$('jump').onclick = jumpDialog
 
 // ----- Search -----
 
@@ -994,6 +1096,7 @@ function rowMenu(id, anchor) {
     { label: x.done ? 'Uncomplete' : 'Complete', keys: keys('Ctrl+Enter', '⌘↩'), act: () => run(cmd.toggleDone(...t)) },
     { label: x.note.length ? 'Edit note' : 'Add note', keys: keys('Shift+Enter', '⇧↩'), act: () => run(cmd.setCursor({ id, field: 'note', pos: 1e9 })) },
     { label: 'Zoom in', keys: keys('Alt+.', '⌘.'), act: () => zoom(id) },
+    { label: core.isStarred(state, id) ? 'Take the star off' : 'Star', act: () => run(core.timing.toggleStar(id), { focus: false }) },
     '-',
     ...(core.isTimed(state, id) || !shown.timed
       ? [{ label: core.isTimed(state, id) ? 'Stop using as timed tasks' : 'Use as timed tasks', act: () => { const on = !core.isTimed(state, id); run(core.timing.toggleTimed(id)); if (on) zoom(id) } }] : []),
@@ -1002,6 +1105,7 @@ function rowMenu(id, anchor) {
     '-',
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
+    { label: 'Move to…', act: () => { if (!picked.has(id)) run(cmd.setCursor({ id, field: 'text', pos: 0 })); moveDialog() } },
     { label: 'Duplicate', keys: keys('Alt+Shift+D', '⌘⇧D'), act: () => run(cmd.duplicate(...t)) },
     { label: 'Copy as mirror', keys: keys('Alt+Shift+M', '⌘⇧M'), act: () => { run(cmd.setCursor(picked.has(id) ? shown.cursor : { id, field: 'text', pos: 0 })); actions.copyMirror() } },
     '-',
@@ -1023,7 +1127,7 @@ $('more').onclick = () => {
     ...on ? locking.menu() : [],
     { label: 'Clear all data…', act: startClear },
     '-',
-    ...on ? [{ label: 'Read only', checked: reading, act: () => setReading(!reading) },
+    ...on ? [{ label: 'Go to…', keys: keys('Ctrl+J', '⌘J'), act: jumpDialog }, { label: 'Read only', checked: reading, act: () => setReading(!reading) },
     { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone }] : [],
     ...on && !reading ? [{ label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
     { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo }] : [],
@@ -1053,7 +1157,7 @@ function showHelp() {
     ['Move up or down', keys('Alt+Shift+↑ ↓', '⌘⇧↑ ↓')], ['Collapse, expand', keys('Ctrl+↑ ↓', '⌘↑ ↓')],
     ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
     ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
-    ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'],
+    ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'], ['Go to an item, starred items', keys('Ctrl+J', '⌘J')], ['Choose a command', '/'],
     ['Search: one of two words', 'milk OR bread'], ['Search: without a word', '-milk'], ['Search: exact words', '"fresh milk"'],
     ['Search: completed, with a note', 'is:complete, has:note'], ['Search: somewhere under an item', 'shop > milk'],
     ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
@@ -1236,7 +1340,7 @@ function showGate(on) {
   gated = on
   const gate = $('gate')
   gate.hidden = !on
-  for (const id of ['title', 'outline', 'add', 'searchbox', 'days', 'clock', 'completed', 'touchbar']) $(id).inert = on
+  for (const id of ['title', 'outline', 'add', 'searchbox', 'jump', 'days', 'clock', 'completed', 'touchbar']) $(id).inert = on
   document.body.classList.toggle('gated', on)
   document.body.classList.toggle('blank', on && blank())
   if (!on) { gate.replaceChildren(); return startWriting() }

@@ -792,6 +792,7 @@ module App {
     case Before => AddRows(d, t, MirrorsOf(s, b, e, s[t].depth))
     case Following => AddRows(d, End(s, t), MirrorsOf(s, b, e, s[t].depth))
     case Inside => AddRows(Edits.SetCollapsed(d, t, false), t + 1, MirrorsOf(s, b, e, s[t].depth + 1))
+    case Last => AddRows(d, End(s, t), MirrorsOf(s, b, e, s[t].depth + 1))
   }
 
   function OnRun(a: State, c: Command, x: nat, y: nat): (r: State)

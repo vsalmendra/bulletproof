@@ -22,6 +22,7 @@ module Timer {
   import App
   import Calendar
   import Mirror
+  import Find = Search
 
   // ----- More metadata keys -----
 
@@ -1012,6 +1013,8 @@ module Timer {
     | ToggleTimed(id: nat)
     | ToggleSingle(id: nat)
     | ToggleUntimed(id: nat)                   // whether an item in a timed list has no time
+    | ToggleStar(id: nat)
+    | ToggleSearch(query: string)              // whether a search is in the list of starred ones
     | SetLength(minutes: nat)                  // of sessions
     | ResetTimes(id: nat)
     | SetTime(id: nat, ms: nat)                // the time of an item, with what is nested under it
@@ -1096,6 +1099,57 @@ module Timer {
       App.Commit(t, SetItem(t.doc, i, x.(meta := meta)), t.cursor, App.NoGroup)
   }
 
+  // ----- Stars -----
+
+  function StarKey(): string { "own-star" }
+  function SearchesMark(): string { "searches" }
+
+  function Starred(s: seq<Item>, i: nat): seq<Item>
+    requires i <= |s|
+    decreases |s| - i
+  {
+    if i == |s| then [] else (if Flag(s[i], StarKey()) then [s[i]] else []) + Starred(s, i + 1)
+  }
+
+  // The starred searches are the texts of the items under one of the app's own.
+  function SearchesIn(s: seq<Item>, i: nat, e: nat): seq<Item>
+    requires i <= e <= |s|
+    decreases e - i
+  {
+    if i == e then [] else (if |Find.Parse(s[i].text)| > 0 then [s[i]] else []) + SearchesIn(s, i + 1, e)
+  }
+
+  function Searches(s: seq<Item>): seq<Item>
+  {
+    match RowWith(s, MarkKey(), SearchesMark(), 0) case None => [] case Some(c) => SearchesIn(s, c + 1, End(s, c))
+  }
+
+  function SearchRow(s: seq<Item>, i: nat, e: nat, q: string): (r: Option<nat>)
+    requires i <= e <= |s|
+    ensures r.Some? ==> i <= r.value < e && s[r.value].text == q
+    decreases e - i
+  {
+    if i == e then None else if s[i].text == q then Some(i) else SearchRow(s, i + 1, e, q)
+  }
+
+  // Adds a search to the list, or takes it away.
+  function StarSearch(t: State, q: string): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var fresh_ := NewId(t);
+    var x := Item(fresh_ + 1, 0, q, "", false, false, []);
+    if q == "" || !CleanCheck(x) then t
+    else
+      var d := Ensure(t.doc, fresh_, 0, Titled(fresh_, 0, "Starred searches", SearchesMark()), None);
+      match RowWith(d.items, MarkKey(), SearchesMark(), 0)
+      case None => t
+      case Some(c) =>
+        match SearchRow(d.items, c + 1, End(d.items, c), q)
+        case Some(i) => App.Settle(App.Commit(t, Edits.Delete(d, i, End(d.items, i)), t.cursor, App.NoGroup))
+        case None => App.Settle(App.Commit(t, InsertAs(d, End(d.items, c), x.(depth := d.items[c].depth + 1)), t.cursor, App.NoGroup))
+  }
+
   function Unpin(s: seq<Item>, i: nat): seq<Change>
     requires i <= |s|
     decreases |s| - i
@@ -1123,6 +1177,7 @@ module Timer {
     case ToggleTimed(id) => ToggleTimed(Mirror.OwnId(s, id))
     case ToggleSingle(id) => ToggleSingle(Mirror.OwnId(s, id))
     case ToggleUntimed(id) => ToggleUntimed(Mirror.OwnId(s, id))
+    case ToggleStar(id) => ToggleStar(Mirror.OwnId(s, id))
     case ResetTimes(id) => ResetTimes(Mirror.OwnId(s, id))
     case SetTime(id, ms) => SetTime(Mirror.OwnId(s, id), ms)
     case SetAllotted(id, n) => SetAllotted(Mirror.OwnId(s, id), n)
@@ -1171,6 +1226,8 @@ module Timer {
       SetFlag(if on.Some? && s[on.value].id == id then StopTask(t, now) else t, id, TimedKey())
     case ToggleSingle(id) => SetFlag(t, id, SingleKey())
     case ToggleUntimed(id) => SetFlag(t, id, UntimedKey())
+    case ToggleStar(id) => SetFlag(t, id, StarKey())
+    case ToggleSearch(q) => StarSearch(t, ToText(Trim(q)))
     case SetLength(n) =>
       var m := if n < 1 then 1 else if n > 600 then 600 else n;
       // The length of a session that is going on changes with it.

@@ -55,8 +55,8 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 #search { width: 190px; height: 32px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; background: var(--wash); }
 #search::placeholder { color: var(--soft); }
 #search:focus { border-color: var(--accent); outline: 0; background: var(--paper); }
-#completed, #more { height: 32px; border-radius: 7px; padding: 0 9px; color: var(--soft); }
-#completed:hover, #more:hover { background: var(--wash); color: var(--ink); }
+#completed, #more, #jump { height: 32px; border-radius: 7px; padding: 0 9px; color: var(--soft); }
+#completed:hover, #more:hover, #jump:hover { background: var(--wash); color: var(--ink); }
 #reading:not([hidden]) { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 7px; background: var(--pick); color: var(--ink); white-space: nowrap; }
 body.reading .text { cursor: auto; }
 body.reading .handle { touch-action: auto; }
@@ -170,6 +170,18 @@ dialog .passkeys button { flex: none; padding: 4px 12px; border-radius: 7px; bac
 dialog dl { display: grid; grid-template-columns: 1fr auto; gap: 3px 20px; margin: 0; font-size: 14px; }
 dialog dt { color: var(--soft); }
 dialog dd { margin: 0; text-align: right; }
+
+dialog .choose { width: 100%; padding: 8px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
+.choices { height: min(330px, 45dvh); margin-top: 8px; overflow-y: auto; }
+.choices button { display: grid; grid-template-columns: 1fr; width: 100%; padding: 5px 10px; border-radius: 6px; text-align: left; line-height: 21px; }
+.choices button:has(.sign) { grid-template-columns: auto 1fr; column-gap: 9px; }
+.choices .sign { width: 16px; height: 16px; margin-top: 3px; color: var(--accent); }
+.choices .sign ~ small { grid-column: 2; }
+.choices [aria-selected=true] { background: var(--pick); }
+.choices button:hover { background: var(--wash); }
+.choices small { color: var(--soft); font-size: 12.5px; line-height: 17px; }
+.chooser { position: relative; }
+.chooser .hint { position: absolute; top: 52px; left: 11px; color: var(--soft); font-size: 14px; }
 
 /* Touch */
 #touchbar { display: none; }
@@ -330,7 +342,7 @@ body.timed #page { padding-left: 62px; }
   .row.parent .task { padding-right: 30px; }
 }
 @media (max-width: 640px) {
-  #completed { display: none; }
+  #completed, #jump { display: none; }
   #reading span { display: none; }
   .task { gap: 5px; padding-left: 6px; }
   .task .chip:not(:empty) { max-width: 72px; }

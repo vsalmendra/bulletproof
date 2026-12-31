@@ -121,6 +121,8 @@ export const timing = {
   toggleSingle: id => T.create_ToggleSingle(ident(id)),
   /** Whether an item in a timed list has no time, with what is under it. */
   toggleUntimed: id => T.create_ToggleUntimed(ident(id)),
+  toggleStar: id => T.create_ToggleStar(ident(id)),
+  toggleSearch: q => T.create_ToggleSearch(toDafny(q)),
   /** The length of sessions. */
   setLength: minutes => T.create_SetLength(num(minutes)),
   /** The time spent on an item in all, and the minutes that it is meant to take (0 for the usual ones). */
@@ -343,6 +345,12 @@ const hasKey = (state, id, key) => {
   return !!x && Outline.__default.Get(x.dtor_meta, toDafny(key)).is_Some
 }
 export const isTimed = (state, id) => hasKey(state, id, 'timed')
+export const isStarred = (state, id) => hasKey(state, id, 'own-star')
+/** The starred items and searches. */
+export const stars = state => {
+  const items = state.dtor_doc.dtor_items
+  return { items: Array.from(clock.Starred(items, num(0)), x => itemOf(state, x.dtor_id.toNumber())), searches: Array.from(clock.Searches(items), x => fromDafny(x.dtor_text)) }
+}
 /** Whether the item itself is marked as one without time. */
 export const isUntimed = (state, id) => hasKey(state, id, 'untimed')
 
@@ -390,16 +398,30 @@ export const itemOf = (state, id) => {
   return i < 0 ? null : { ...item(state.dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(state, num(id)), item) }
 }
 
-/** Items whose text has all the words, to choose one that a mirror can show. */
+/** Items whose text has all the words, to choose one from. Those that begin
+    with the words come first. Leaves out the items of `except`, and mirrors. */
 export function choices(state, words, except, max) {
-  const items = state.dtor_doc.dtor_items, want = words.toLowerCase().split(/\s+/).filter(Boolean)
-  const own = Mirror.__default.OwnId(items, ident(except)), found = []
+  const items = state.dtor_doc.dtor_items, want = words.toLowerCase().split(/\s+/).filter(Boolean), whole = want.join(' ')
+  const not = new Set(except.map(id => Mirror.__default.OwnId(items, ident(id)).toNumber())), first = [], rest = []
   for (const x of items) {
-    if (found.length === max) break
-    const text = fromDafny(x.dtor_text)
-    if (!text.trim() || isMirror(x) || x.dtor_id.eq(own)) continue
-    const low = text.toLowerCase()
-    if (want.every(w => low.includes(w))) found.push(itemOf(state, x.dtor_id.toNumber()))
+    if (first.length === max) break
+    const text = fromDafny(x.dtor_text), id = x.dtor_id.toNumber()
+    if (!text.trim() || isMirror(x) || not.has(id)) continue
+    const low = text.trim().toLowerCase()
+    if (low.startsWith(whole)) first.push(id)
+    else if (rest.length < max && want.every(w => low.includes(w))) rest.push(id)
   }
-  return found
+  return [...first, ...rest].slice(0, max).map(id => itemOf(state, id))
+}
+/** An item and all that is nested under it. */
+export function under(state, id) {
+  const items = state.dtor_doc.dtor_items, i = indexOf(state, id), r = []
+  if (i < 0) return r
+  for (let k = i; k < items.length && (k === i || items[k].dtor_depth.gt(items[i].dtor_depth)); k++) r.push(items[k].dtor_id.toNumber())
+  return r
+}
+/** The last item at the top level, apart from some. */
+export const lastRoot = (state, except) => {
+  const x = Array.from(state.dtor_doc.dtor_items).findLast(x => x.dtor_depth.isZero() && !except.includes(x.dtor_id.toNumber()))
+  return x ? x.dtor_id.toNumber() : null
 }
