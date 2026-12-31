@@ -1486,6 +1486,8 @@ function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 const drive = makeSync(store.drive, () => store.flush(), showDriveState, (vault, state) => store.convert(vault, state))
 const locking = makeLocking({
   ask, notice, download: () => saveBackup(), convert: (vault, state) => store.convert(vault, state),
+  /** Whether something runs that stops when the outline is closed. */
+  timing: () => !!(pane.now()?.session || pane.now()?.timing),
   /** Closes the outline, in all tabs. */
   async lock() {
     syncCursor()
@@ -2025,6 +2027,7 @@ function beat() {
   if (store.owner) pass(AWAY)
   pane.tick()
   reminders.check()
+  locking.check()
 }
 
 function wasAway(since) {

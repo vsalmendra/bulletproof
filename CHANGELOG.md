@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.19.0 (2026-12-31)
+
+- Encrypted outlines can lock by themselves after some time without use, or when you go to another app. Choose Lock by itself in the menu; at first it is off.
+- Your data stays as it is.
+
 ## 0.18.1 (2026-12-31)
 
 - Behind the scenes: clearer messages about passkeys.

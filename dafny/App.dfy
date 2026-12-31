@@ -1129,4 +1129,30 @@ module App {
   // Declining puts the offer off for a day, or less if backups are more
   // frequent than that.
   function SnoozeTime(every: int): int { if every < 86400000 then every else 86400000 }
+
+  // ----- When an encrypted outline locks by itself -----
+
+  // Times are in milliseconds. `used` is when the app was last used, in any tab,
+  // and `left` is when this page went out of sight, if it is. It locks when
+  // nobody used it for `after`, unless that is 0, and with `leaving` also when
+  // it is left. Going to another tab of the app is not leaving, and that one
+  // needs a moment to say that it is used. A session or a task that runs keeps
+  // it open, because locking would stop its time.
+  predicate LockDue(now: int, used: int, left: Option<int>, after: int, leaving: bool, timing: bool)
+  {
+    !timing && ((after > 0 && now - used >= after) || (leaving && left.Some? && now - left.value >= LeaveTime() && used < left.value))
+  }
+  function LeaveTime(): int { 1500 }
+
+  // Without a setting it stays open, and being used keeps it open.
+  lemma LocksOnlyWhenAsked(now: int, used: int, left: Option<int>, after: int, leaving: bool, timing: bool)
+    requires LockDue(now, used, left, after, leaving, timing)
+    ensures !timing && (after > 0 || leaving) && (left.None? ==> now - used >= after > 0)
+  {}
+
+  // Once it is time to lock, it stays so until somebody comes back.
+  lemma LockStaysDue(now: int, later: int, used: int, left: Option<int>, after: int, leaving: bool)
+    requires LockDue(now, used, left, after, leaving, false) && now <= later
+    ensures LockDue(later, used, left, after, leaving, false)
+  {}
 }

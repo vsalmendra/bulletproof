@@ -310,6 +310,9 @@ export function tags(state) {
 export const backupDue = (now, since, declined, every, changed) =>
   api.BackupDue(num(now), num(since), num(declined), num(every), changed)
 
+export const lockDue = ({ now, used, left, after, leaving, timing }) =>
+  api.LockDue(num(now), num(used), left === null ? Base.Option.create_None() : Base.Option.create_Some(num(left)), num(after), leaving, timing)
+
 // ----- Time tracking -----
 
 const itemOrNull = o => { const x = option(o); return x && { id: x.dtor_id.toNumber(), name: fromDafny(x.dtor_text) } }
