@@ -20,6 +20,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Mirrors: the same item in several places. See below.
 - Search that ignores case, in Latin, Greek and Cyrillic. All words have to be there, in any order. `milk OR bread` finds either, `-milk` leaves out what has the word, `"fresh milk"` finds exactly that, `is:complete` completed items (also while they are hidden), `is:todo` to-dos, `has:note` items with a note, and `shop > milk` what is somewhere under an item with "shop". `-` works before all of them, and `shop >` finds everything under "shop".
 - "Read only" in the menu shows the outline without letting anything change by accident. A tap on an item then does not open the keyboard of a phone. The setting belongs to the browser. Timers go on, and other devices still send their changes.
+- Link to another item: type `[[` and a part of its text, or choose "Copy link" in its menu and paste it. A click goes there, and the page of an item lists the items that link to it under "Linked from". A link keeps working when its item is renamed or moved. It is an ordinary web address that ends in `#item=` and a number, so it also opens the item from other programs. When the item is deleted, the text stays and the app says that the item is gone.
 - On a phone, the search is an icon that opens over the whole bar, and the calendar and the time pane come up from the bottom. A tap on the outline closes them. Hold a finger on a bullet, or press the three dots above the keyboard, for the menu of an item.
 - When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running.
 - Undo and redo for everything, including a restore. The history is still there after a reload, and only takes back your own changes and not those of other tabs and devices.
@@ -31,7 +32,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, boards, comments, attachments, and links to items.
+Compared to Workflowy it leaves out sharing, boards, comments, and attachments.
 
 ## Installing it
 
@@ -156,6 +157,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step or left out, and to the first one in order. A total is the item's own time plus the totals of its children, and becomes what it is set to by hand |
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both. The time on tasks is never more than the time tracked |
 | `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops. A task without an answer stops at most 10 minutes after its limit, and asking for more minutes never changes the time that was counted |
+| `Links.dfy` | Links between items | "Linked from" has all items that link to one, and no others. The address of an item gives back its reference |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
 | `Outlines.dfy` | Which folder and account an outline belongs to | No two outlines share a folder. Connecting an account never drops or changes an outline that is in the list, and never puts two outlines together |

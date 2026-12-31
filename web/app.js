@@ -250,6 +250,7 @@ function draw() {
 
   if (document.activeElement !== $('search') && $('search').value !== v.query) $('search').value = v.query
   showSearch()
+  drawBacklinks()
   $('completed').classList.toggle('off', v.hideDone)
   $('completed').ariaLabel = `${v.hideDone ? 'Show' : 'Hide'} completed items`
   $('completed').title = `${$('completed').ariaLabel} (${mac ? '⌘' : 'Ctrl+'}O)`
@@ -445,6 +446,21 @@ const actions = {
   delete: onRun(cmd.delete),
   duplicate: onRun(cmd.duplicate),
   toggleDone: onRun(cmd.toggleDone),
+  /** Copies the address of an item, with its text for places that show links. */
+  copyLink() {
+    syncCursor()
+    const t = target()
+    if (!t) return
+    state = core.step(state, core.timing.giveRefs(t[0], t[0]))
+    store.changed()
+    const plain = core.linkTo(app, core.refOf(state, t[0]))
+    mirrorClip = { plain, html: el('a', { href: plain, textContent: nameOf(core.itemOf(state, t[0])) }).outerHTML }
+    const done = document.execCommand('copy')
+    mirrorClip = null
+    notice('mirror', done ? 'The link is copied. Paste it in an item, or over a selected text.' : 'This could not be copied.', [])
+    clearTimeout(mirrorWait)
+    mirrorWait = setTimeout(() => clearNotice('mirror'), 5000)
+  },
   copyMirror() {
     syncCursor()
     const t = target()
@@ -563,6 +579,8 @@ const slash = [
   ['Duplicate', 'copy', () => actions.duplicate()],
   ['Copy as mirror', '', () => actions.copyMirror()],
   ['Mirror of an item', 'insert', () => insert('((')],
+  ['Link to an item', 'insert', () => insert('[[')],
+  ['Copy link', 'address', () => actions.copyLink()],
   ['Collapse', 'fold', () => actions.fold(true)],
   ['Expand', 'unfold', () => actions.fold(false)],
   ['Timed tasks', 'use timer', () => run(core.timing.toggleTimed(shown.cursor.id))],
@@ -854,6 +872,8 @@ function suggestTags() {
   const [a, b] = inSearch ? [box.selectionStart, box.selectionEnd] : caretIn(box)
   const mirror = !inSearch && a === b && text.slice(0, b).match(/\(\(([^()]*)$/)
   if (mirror) return suggestMirrors(box, text, mirror, b)
+  const link = !inSearch && a === b && text.slice(0, b).match(/\[\[([^[\]]*)$/)
+  if (link) return suggestLinks(box, text, link, b)
   const command = !inSearch && a === b && text.slice(0, b).match(/(?:^|\s)\/([a-z0-9 -]{0,20})$/i)
   if (command && !command[1].startsWith(' ')) return suggestCommands(box, text, command, b)
   const from = a === b ? core.tagStart(text, core.toPoints(text, b)) : null
@@ -880,6 +900,73 @@ function suggestMirrors(box, text, typed, end) {
     state = core.step(state, core.timing.giveRefs(x.id, x.id))
     run(cmd.putMirror(x.id, id))
   }, 0)
+}
+
+/** After "[[", suggests items to link to. */
+function suggestLinks(box, text, typed, end) {
+  const id = idOf(box), start = typed.index
+  suggest.show(core.choices(state, typed[1], [id], 8).map(x => ({ label: nameOf(x), detail: fromDafny(x.path.at(-1)?.text ?? []), id: x.id })), caretSpot(box), x => putLink(id, text, start, end, x.id), 0)
+}
+/** Puts a link to the item `to` in place of a part of a text. */
+function putLink(id, text, start, end, to) {
+  lastTyped = 0
+  state = core.step(state, core.timing.giveRefs(to, to))
+  const name = nameOf(core.itemOf(state, to)).trim(), all = `${text.slice(0, start)}${name} ${text.slice(end).replace(/^ /, '')}`
+  const from = core.toPoints(all, start), until = core.toPoints(all, start + name.length)
+  state = core.step(state, cmd.setText(id, all, until + 1, false))
+  state = core.step(state, cmd.style(id, from, until, `a:${core.linkTo(app, core.refOf(state, to))}`))
+  run(cmd.setCursor({ id, field: 'text', pos: until + 1 }))
+}
+/** The address of an item here becomes a link with its text. */
+function pasteLink(p, address) {
+  const ref = p.field === 'text' && address.startsWith(`${app}#`) && core.refIn(address), to = ref && core.byRef(state, ref)
+  if (!ref || to === null) return false
+  putLink(p.id, p.box.textContent, p.a, p.b, to)
+  return true
+}
+
+// ----- Links between items -----
+
+const app = location.origin + location.pathname
+/** Goes to the item of an address. False if it is not one of an item here. */
+function follow(address) {
+  const ref = core.refIn(address), id = ref && core.byRef(state, ref)
+  if (!ref || (id === null && !address.startsWith(`${app}#`))) return false
+  if (id !== null) { syncCursor(); zoom(id); scrollTo(0, 0) } else notice('link', 'The item of this link is not in this outline. It was deleted, or it is in another outline.', [['Close', () => {}]])
+  return true
+}
+/** Opens the item in the address of the page. */
+function followHash() {
+  const address = location.href
+  if (!core.refIn(address)) return false
+  history.replaceState(spot(core.zoomOf(state)), '', location.pathname)
+  return follow(address)
+}
+addEventListener('hashchange', followHash)
+
+/** A row for an item in a list outside the outline. It goes to the item, among
+    the items around it. */
+const entry = x => el('button', { type: 'button', className: `found${x.done ? ' done' : ''}`, onclick: () => {
+  run(cmd.zoomTo(x.done && shown.hideDone ? x.id : x.path.at(-1)?.id ?? null), { focus: false })
+  run(cmd.setCursor({ id: x.id, field: 'text', pos: 1e9 }), { focus: true })
+  around.went()
+} }, nameOf(x), x.path.length ? el('small', { textContent: x.path.map(nameOf).join(' › ') }) : null)
+
+let backFor = [] // what the list was made from
+let backWait = 0
+/** The items that link to the one that is open. Soon, because looking for them
+    should not hold up typing. */
+function drawBacklinks() {
+  const id = shown.title?.id ?? null, items = state.dtor_doc.dtor_items
+  if (backFor[0] === id && backFor[1] === items) return
+  if (backFor[0] !== id) $('backlinks').hidden = true
+  clearTimeout(backWait)
+  backWait = setTimeout(() => {
+    backFor = [id, items]
+    const ref = id === null ? '' : core.refOf(state, id), list = ref ? core.backlinks(state, ref) : []
+    $('backlinks').hidden = !list.length
+    $('backlinks').replaceChildren(el('h2', { textContent: 'Linked from' }), ...list.map(entry))
+  }, backFor[0] === id ? 400 : 30)
 }
 
 // ----- Clipboard -----
@@ -935,6 +1022,7 @@ document.addEventListener('paste', e => {
     if (p && p.a !== p.b && /^(https?:\/\/|mailto:)\S+$/.test(parts[2].trim()) && !/^https?:\/\/\S+$/.test(p.box.textContent.slice(p.a, p.b))) {
       return style(`a:${parts[2].trim()}`)
     }
+    if (p && pasteLink(p, parts[2].trim())) return
     if (p) return run(cmd.paste(p.id, p.from, p.pos, ...parts))
     if (!shown.cursor) state = core.step(state, cmd.addLast())
     const c = core.getCursor(state)
@@ -1059,7 +1147,7 @@ document.addEventListener('click', e => {
   if (dots) return rowMenu(idOf(dots), dots)
   if (!e.shiftKey && getSelection().isCollapsed) {
     const link = e.target.closest('.text .link')
-    if (link) return void open(link.dataset.href, '_blank', 'noopener,noreferrer')
+    if (link) return void (follow(link.dataset.href) || open(link.dataset.href, '_blank', 'noopener,noreferrer'))
     const tag = e.target.closest('.text .tag')
     if (tag) { $('search').value = shown.query.toLowerCase() === tag.textContent.toLowerCase() ? '' : tag.textContent; return search() }
   }
@@ -1174,6 +1262,7 @@ function rowMenu(id, anchor) {
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
     { label: 'Move to…', act: () => { if (!picked.has(id)) run(cmd.setCursor({ id, field: 'text', pos: 0 })); moveDialog() } },
     { label: 'Duplicate', keys: keys('Alt+Shift+D', '⌘⇧D'), act: () => run(cmd.duplicate(...t)) },
+    { label: 'Copy link', act: () => { run(cmd.setCursor({ id, field: 'text', pos: 0 })); actions.copyLink() } },
     { label: 'Copy as mirror', keys: keys('Alt+Shift+M', '⌘⇧M'), act: () => { run(cmd.setCursor(picked.has(id) ? shown.cursor : { id, field: 'text', pos: 0 })); actions.copyMirror() } },
     '-',
     { label: 'Delete', keys: keys('Ctrl+Shift+⌫', '⌘⇧⌫'), act: () => run(cmd.delete(...t)) },
@@ -1229,7 +1318,7 @@ function showHelp() {
     ['Search: completed, with a note', 'is:complete, has:note'], ['Search: somewhere under an item', 'shop > milk'],
     ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
     ['Highlight', keys('Ctrl+Shift+H', '⌘⇧H')], ['Link', keys('Ctrl+K', '⌘K')], ['Tag, person', '#, @'],
-    ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
+    ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Link to an item', '[[ and its text'], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
     ['Track time, or stop', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]
@@ -1706,6 +1795,7 @@ const around = {
   zoom,
   editTime,
   editStart,
+  entry,
   today: () => Math.floor(wall() / 86400),
   // One pane is open at a time.
   opened() { calendar.set(false) },
@@ -1916,7 +2006,7 @@ draw()
 const before = placeBefore()
 if (before) goBack(before)
 setInterval(beat, 1000)
-history.replaceState(spot(core.zoomOf(state)), '')
+if (!followHash()) history.replaceState(spot(core.zoomOf(state)), '')
 if (store.damaged !== null) {
   notice('damaged', 'The saved outline could not be read, at least not all of it. The damaged data has been kept.',
     [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])

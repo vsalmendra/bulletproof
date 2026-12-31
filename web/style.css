@@ -479,3 +479,7 @@ dialog .actions button:disabled { opacity: .5; cursor: default; }
 .article li { margin-bottom: 6px; }
 .article a { color: var(--accent); }
 .article .open { display: inline-block; padding: 7px 14px; border: 1px solid var(--accent); border-radius: 7px; font-weight: 600; text-decoration: none; }
+
+/* Links between items */
+#backlinks { margin: 28px 8px 0; padding-top: 12px; border-top: 1px solid var(--line); }
+#backlinks h2 { margin: 0 0 4px; font-size: 13px; font-weight: 600; color: var(--soft); }
