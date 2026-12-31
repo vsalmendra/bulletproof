@@ -435,6 +435,58 @@ module History {
     }
   }
 
+  // What is known about the versions `out` of the first j rows that were edited.
+  ghost predicate Few(out: seq<Ver>, t: seq<Ver>, s: seq<Item>, u: seq<Uid>, pos: seq<num>, rows: seq<u32>, j: nat)
+    requires WF(s) && |s| == |u| == |pos| && j <= |rows| && forall k :: 0 <= k < |rows| ==> rows[k] as int < |s|
+  {
+    Fresh(out, t) &&
+    (forall v :: v in out ==> exists x :: 0 <= x < j && Is(v, s, u, pos, rows[x] as nat)) &&
+    (forall x :: 0 <= x < j ==> Listed(out, s, u, pos, rows[x] as nat))
+  }
+
+  // The new version of row i.
+  method EditOne(l: Log, s: seq<Item>, i: u32, ghost pos: seq<num>) returns (v: Ver)
+    requires Good(l) && |l.table| < 0x8000_0000 && Shows(l.table, l.rows, l.uids, pos)
+    requires WF(s) && |l.rows| == |s| < 0x8000_0000 && Clean(s) && i as int < |s|
+    requires s[i].depth == l.rows[i].depth && Up(s, i as nat) == Up(l.rows, i as nat)
+    ensures GoodVer(v) && Is(v, s, l.uids, pos, i as nat)
+    ensures forall x :: x in l.table && x.id == v.id ==> Newer(v, x)
+  {
+    var t, u := l.table, l.uids;
+    assert Listed(t, l.rows, u, pos, i as nat);
+    var f := FindVer(t, u[i]);
+    assert t[f] in t;
+    OneEach(t);
+    assert Is(t[f], l.rows, u, pos, i as nat);
+    v := t[f].(n := t[f].n + 1, tab := l.tab, item := Content(s[i]));
+  }
+
+  lemma FewMore(out: Stack<Ver>, v: Ver, t: seq<Ver>, s: seq<Item>, u: seq<Uid>, pos: seq<num>, rows: seq<u32>, j: nat)
+    requires WF(s) && |s| == |u| == |pos| && j < |rows| && forall k :: 0 <= k < |rows| ==> rows[k] as int < |s|
+    requires Few(out.Seq(), t, s, u, pos, rows, j) && Sort.Different(rows)
+    requires forall x, y :: 0 <= x < y < |s| ==> u[x] != u[y]
+    requires GoodVer(v) && Is(v, s, u, pos, rows[j] as nat) && forall x :: x in t && x.id == v.id ==> Newer(v, x)
+    ensures Few(Push(out, v).Seq(), t, s, u, pos, rows, j + 1)
+  {
+    var was, now := out.Seq(), Push(out, v).Seq();
+    forall x | x in was ensures x.id != v.id {
+      var y :| 0 <= y < j && Is(x, s, u, pos, rows[y] as nat);
+      assert rows[y] != rows[j];
+    }
+    Add(out, v, t);
+    forall w | w in now ensures exists x :: 0 <= x < j + 1 && Is(w, s, u, pos, rows[x] as nat) {
+      if w == v { assert Is(w, s, u, pos, rows[j] as nat); }
+      else { var x :| 0 <= x < j && Is(w, s, u, pos, rows[x] as nat); }
+    }
+    forall x | 0 <= x < j + 1 ensures Listed(now, s, u, pos, rows[x] as nat) {
+      if x < j {
+        assert Listed(was, s, u, pos, rows[x] as nat);
+        var w :| w in was && Is(w, s, u, pos, rows[x] as nat);
+        assert w in now;
+      } else { assert v in now; }
+    }
+  }
+
   method SaveEdited(l: Log, s: seq<Item>, rows: seq<u32>, ghost pos: seq<num>) returns (c: seq<Ver>)
     requires Good(l) && |l.table| < 0x8000_0000 && Shows(l.table, l.rows, l.uids, pos)
     requires |l.rows| == |s| < 0x8000_0000 && Clean(s) && Sort.Different(rows)
@@ -451,34 +503,17 @@ module History {
     var m := Len(rows);
     var j: u32 := 0;
     while j < m
-      invariant j <= m && Fresh(out.Seq(), t)
-      invariant forall v :: v in out.Seq() ==> exists x :: 0 <= x < j as int && Is(v, s, u, pos, rows[x] as nat)
-      invariant forall x :: 0 <= x < j as int ==> Listed(out.Seq(), s, u, pos, rows[x] as nat)
+      invariant j <= m && Few(out.Seq(), t, s, u, pos, rows, j as nat)
     {
-      var i := rows[j];
-      assert Listed(t, l.rows, u, pos, i as nat);
-      var f := FindVer(t, u[i]);
-      assert t[f] in t;
-      OneEach(t);
-      assert Is(t[f], l.rows, u, pos, i as nat);
-      var v := t[f].(n := t[f].n + 1, tab := l.tab, item := Content(s[i]));
-      assert Is(v, s, u, pos, i as nat);
-      forall x | x in out.Seq() ensures x.id != v.id {
-        var y :| 0 <= y < j as int && Is(x, s, u, pos, rows[y] as nat);
-        assert rows[y] != rows[j];
-      }
-      Add(out, v, t);
-      ghost var was := out.Seq();
+      var v := EditOne(l, s, rows[j], pos);
+      FewMore(out, v, t, s, u, pos, rows, j as nat);
       out := Push(out, v);
-      assert forall x :: 0 <= x < |s| && Listed(was, s, u, pos, x) ==> Listed(out.Seq(), s, u, pos, x);
-      assert Listed(out.Seq(), s, u, pos, i as nat);
       j := j + 1;
     }
     var d := out.Seq();
     c := Sort.Sort(d, ByName);
     EachEdited(l, s, rows, pos, d, c);
   }
-
 
   // Saves an outline in which only the texts and marks of some rows are new.
   method SaveFew(l: Log, s: seq<Item>, rows: seq<u32>) returns (r: Log, change: seq<Ver>, ghost u: seq<Uid>, ghost pos: seq<num>)
