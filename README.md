@@ -8,6 +8,9 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 - Nested items: Enter adds or splits, Tab and Shift+Tab indent and outdent, Backspace joins.
 - Move items with the keyboard or by dragging the bullet, select several at once, duplicate, delete.
+- Move items to another place by typing part of its name ("Move to…").
+- Go to any item by typing part of its name (Ctrl+J, ⌘J, or the star in the bar). Before anything is typed, the list shows the items and searches with a star. Starred searches are the items under "Starred searches", so they can be edited, moved and synced like the rest of the outline.
+- Type `/` in an item to choose a command, such as a date, a note or "Move to…".
 - Collapse and expand, zoom into any item, breadcrumbs, and the browser's back button.
 - Complete items, and hide completed ones.
 - Bold, italic, underline, strikethrough, code, links, and highlight and text colours, for selected text or several items. Formatting is kept when text is pasted, split, joined and backed up.
@@ -26,7 +29,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, boards, headings and other item types, comments, attachments, starred pages, "move to", and links to items.
+Compared to Workflowy it leaves out sharing, boards, headings and other item types, comments, attachments, and links to items.
 
 ## Installing it
 
@@ -56,7 +59,7 @@ Every item that mentions a date, in its text or its note, is in the calendar on 
 
 A day can also have a page of its own to write on. It is an item under "Calendar", made when it is first opened.
 
-The items that the app itself adds (Calendar, Time tracking, Sessions and Time entries) have an icon in place of the bullet. They can be renamed and moved like any item. Deleting one deletes what is in it, which undo takes back, and the app adds a new one when it needs it.
+The items that the app itself adds (Calendar, Time tracking, Sessions, Time entries and Starred searches) have an icon in place of the bullet. They can be renamed and moved like any item. Deleting one deletes what is in it, which undo takes back, and the app adds a new one when it needs it.
 
 ## Time tracking
 
