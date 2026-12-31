@@ -13,6 +13,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Type `/` in an item to choose a command, such as a date, a note or "Move to…".
 - Collapse and expand, zoom into any item, breadcrumbs, and the browser's back button.
 - Complete items, and hide completed ones.
+- A code block shows its code in colours. The language is the first word of the item, such as `js`, `python`, `sql` or `json`. With `mermaid`, the code is drawn as a [Mermaid](https://mermaid.js.org) diagram. A click on it goes back to the code. The part that draws diagrams is large, so it is loaded with the first one, and works without a connection after that.
 - Bold, italic, underline, strikethrough, code, links, and highlight and text colours, for selected text or several items. Formatting is kept when text is pasted, split, joined and backed up.
 - Headings, to-dos with a box to tick, numbered items, quotes, code blocks and dividers: type `/` and the name, or choose "Turn into…" in the menu of an item. Enter after a to-do or a numbered item makes another one, and Backspace at the start makes it an ordinary item. The code of a code block is its note. Other applications get all of these as ordinary items.
 - Notes under an item. Notes have no formatting.
@@ -160,6 +161,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both. The time on tasks is never more than the time tracked |
 | `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops. A task without an answer stops at most 10 minutes after its limit, and asking for more minutes never changes the time that was counted |
 | `Links.dfy` | Links between items | "Linked from" has all items that link to one, and no others. The address of an item gives back its reference |
+| `Highlight.dfy` | Colours of code | The coloured parts together are exactly the code |
 | `Reminders.dfy` | Items with a date and a time | There is a reminder for exactly the items that are not completed and have a time and a day. Looking at one stretch of time after the other shows each one once |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
@@ -177,6 +179,7 @@ Nothing is assumed: there are no `assume` statements, axioms or external functio
 What the proofs do not cover:
 
 - Dafny itself: the verifier, the translation to JavaScript, its runtime library and bignumber.js.
+- The diagrams, which are drawn by Mermaid. It runs in a frame of its own that cannot send anything, and the app shows the result as an image.
 - The ciphers, which are from the noble libraries, and that the files on Google Drive and in the browser are what the app wrote there.
 - `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. That only one tab can add the next change relies on the browser's database, and that only one device can, on Google Drive refusing an id that is taken. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
 - Whether the specifications say the right thing. For example, which part of a split item keeps the note is a choice, not a theorem.

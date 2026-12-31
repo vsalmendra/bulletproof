@@ -487,3 +487,17 @@ dialog .actions button:disabled { opacity: .5; cursor: default; }
 /* Reminders */
 .row[data-rings]::after { content: ""; flex: none; width: 24px; height: var(--lh); background: var(--accent); mask: url(bell.svg) center / 15px no-repeat; -webkit-mask: url(bell.svg) center / 15px no-repeat; }
 @media (hover: none) and (pointer: coarse) { .row.parent[data-rings]::after { margin-right: 26px; } }
+
+/* Code blocks: what is shown while nobody writes in them */
+.shown { margin: 2px 0 4px; padding: 9px 12px; border-radius: 7px; background: var(--wash); cursor: text; overflow-x: auto; }
+.shown pre { margin: 0; font: 13.5px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; white-space: pre-wrap; }
+.shown img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+.shown .wrong { margin: 6px 0 0; color: var(--soft); font-size: 13px; }
+.note:focus ~ .shown { display: none; }
+.note:not(:focus):has(~ .shown) { position: absolute; width: 1px; height: 1px; padding: 0 !important; margin: 0 !important; opacity: 0; pointer-events: none; }
+.t-comment { color: var(--soft); font-style: italic; }
+.t-quoted { color: hsl(125 45% 32%); }
+.t-number { color: hsl(28 80% 38%); }
+.t-word { color: hsl(262 50% 48%); font-weight: 600; }
+@media (prefers-color-scheme: dark) { .t-quoted { color: hsl(125 40% 65%); } .t-number { color: hsl(35 75% 65%); } .t-word { color: hsl(262 75% 78%); } }
+.drawing { position: fixed; left: -3000px; top: 0; width: 1200px; height: 800px; visibility: hidden; border: 0; }

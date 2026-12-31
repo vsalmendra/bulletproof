@@ -25,9 +25,23 @@ const read = async (cache, name) => (await cache.match(name))?.json()
 /** The version that is kept, or undefined. */
 export const kept = async () => read(await caches.open(CACHE), CURRENT)
 
-/** A file of a version, or undefined. */
+/** A file of a version, or undefined. A large file that few people need is
+    loaded and kept when it is used for the first time. */
 export async function fileOf(v, name) {
-  return Object.hasOwn(v.files, name) ? (await caches.open(CACHE)).match(keyOf(v.files[name])) : undefined
+  const cache = await caches.open(CACHE)
+  if (Object.hasOwn(v.files, name)) return cache.match(keyOf(v.files[name]))
+  if (!v.later || !Object.hasOwn(v.later, name)) return undefined
+  return await cache.match(keyOf(v.later[name])) ?? await load(cache, name, v.later[name]).then(() => cache.match(keyOf(v.later[name])), () => undefined)
+}
+
+async function load(cache, name, hash) {
+  const r = await fetch(name, { cache: 'no-cache' })
+  const data = await r.arrayBuffer()
+  if (!r.ok || await hashOf(data) !== hash) throw new Error(`${name} is not online yet`)
+  // GitHub lets browsers use a file for 10 minutes without asking. Then a page
+  // of a new version could get a file of the old one, so that is left out.
+  const headers = { 'Content-Type': r.headers.get('Content-Type') ?? '', 'Cache-Control': 'no-cache' }
+  await cache.put(keyOf(hash), new Response(data, { headers }))
 }
 
 /** Keeps all files of a version. Fails, and changes nothing that is in use, if
@@ -36,17 +50,10 @@ export async function keep(v) {
   const cache = await caches.open(CACHE), old = await read(cache, CURRENT)
   if (old?.version === v.version) return
   await Promise.all(Object.entries(v.files).map(async ([name, hash]) => {
-    if (await cache.match(keyOf(hash))) return
-    const r = await fetch(name, { cache: 'no-cache' })
-    const data = await r.arrayBuffer()
-    if (!r.ok || await hashOf(data) !== hash) throw new Error(`${name} is not online yet`)
-    // GitHub lets browsers use a file for 10 minutes without asking. Then a page
-    // of a new version could get a file of the old one, so that is left out.
-    const headers = { 'Content-Type': r.headers.get('Content-Type') ?? '', 'Cache-Control': 'no-cache' }
-    await cache.put(keyOf(hash), new Response(data, { headers }))
+    if (!await cache.match(keyOf(hash))) await load(cache, name, hash)
   }))
   await cache.put(CURRENT, Response.json(v))
   // The version before stays too, because a page may still be loading it.
-  const needed = new Set([v, old].filter(Boolean).flatMap(x => Object.values(x.files)).map(h => new URL(keyOf(h), location.href).href))
+  const needed = new Set([v, old].filter(Boolean).flatMap(x => [...Object.values(x.files), ...Object.values(x.later ?? {})]).map(h => new URL(keyOf(h), location.href).href))
   for (const { url } of await cache.keys()) if (/\/file\/\w+$/.test(url) && !needed.has(url)) await cache.delete(url)
 }

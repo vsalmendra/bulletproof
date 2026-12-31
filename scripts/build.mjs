@@ -17,7 +17,7 @@ mkdirSync(at('dist'), { recursive: true })
 
 // `npm run verify` checks the proofs; pass --verify to check them here too.
 const verify = process.argv.includes('--verify') ? ['--verify-included-files'] : ['--no-verify']
-execFileSync(dafny, ['translate', 'js', at('dafny/Timer.dfy'), at('dafny/History.dfy'), at('dafny/Sync.dfy'), at('dafny/Undo.dfy'), at('dafny/Outlines.dfy'), at('dafny/Vault.dfy'), at('dafny/Links.dfy'), at('dafny/Reminders.dfy'), '--include-runtime', ...verify, '--output', at('build/core')],
+execFileSync(dafny, ['translate', 'js', at('dafny/Timer.dfy'), at('dafny/History.dfy'), at('dafny/Sync.dfy'), at('dafny/Undo.dfy'), at('dafny/Outlines.dfy'), at('dafny/Vault.dfy'), at('dafny/Links.dfy'), at('dafny/Reminders.dfy'), at('dafny/Highlight.dfy'), '--include-runtime', ...verify, '--output', at('build/core')],
   { stdio: 'inherit' })
 
 // The generated file is a script for Node. Make it a module for browsers too.
@@ -27,7 +27,7 @@ if (!generated.includes(header)) throw new Error('The output of Dafny has change
 writeFileSync(at('dist/generated.js'),
   "import BigNumber from './bignumber.js'\n" +
   generated.replace(header, '') +
-  '\nexport { _dafny, BigNumber, Base, Text, Outline, Edits, Opml, Paste, App, Entries, Timer, Dates, Calendar, Format, Mirror, Versions, History, Sync, Undo, Outlines, Vault, Links, Reminders }\n')
+  '\nexport { _dafny, BigNumber, Base, Text, Outline, Edits, Opml, Paste, App, Entries, Timer, Dates, Calendar, Format, Mirror, Versions, History, Sync, Undo, Outlines, Vault, Links, Reminders, Highlight }\n')
 
 cpSync(at('web'), at('dist'), { recursive: true })
 cpSync(at('node_modules/bignumber.js/bignumber.mjs'), at('dist/bignumber.js'))
@@ -43,6 +43,11 @@ for (const [name, files] of [['ciphers', ['chacha', '_arx', '_poly1305', 'utils'
   }
 }
 cpSync(at('LICENSE'), at('dist/LICENSE.txt'))
+// The library for diagrams is large. Browsers load it when there is a diagram.
+const LATER = ['mermaid.js']
+cpSync(at('node_modules/mermaid/dist/mermaid.min.js'), at('dist/mermaid.js'))
+writeFileSync(at('dist/notices.txt'), [at('dist/notices.txt'), at('node_modules/mermaid/LICENSE'), at('node_modules/mermaid/THIRD_PARTY_NOTICES')].map((f, i) =>
+  `${i === 1 ? '\n\nMermaid (mermaid.js)\n--------------------\n' : i ? '\n\nWhat Mermaid contains\n---------------------\n' : ''}${readFileSync(f, 'utf8')}`).join(''))
 
 // The release notes are part of the code, so the version that the app shows is
 // always the one that is running.
@@ -56,6 +61,7 @@ const page = readFileSync(at('dist/index.html'), 'utf8')
 const mark = '<meta name="version" content="">'
 if (!page.includes(mark)) throw new Error('index.html has no place for the version')
 writeFileSync(at('dist/index.html'), page.replace(mark, mark.replace('""', `"${version}"`)))
-writeFileSync(at('dist/version.json'), JSON.stringify({ version, files: hashes() }, null, 1))
+const all = Object.entries(hashes()), part = later => Object.fromEntries(all.filter(([f]) => LATER.includes(f) === later))
+writeFileSync(at('dist/version.json'), JSON.stringify({ version, files: part(false), later: part(true) }, null, 1))
 writeFileSync(at('dist/.nojekyll'), '')
 console.log('Built dist/')

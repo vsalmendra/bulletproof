@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -402,6 +402,13 @@ export const itemOf = (state, id) => {
   const i = indexOf(state, id)
   return i < 0 ? null : { ...item(state.dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(state, num(id)), item) }
 }
+
+// ----- Code blocks -----
+
+/** The parts of a code: comments, texts, numbers and words of the language. */
+export const tokens = (code, lang) => Array.from(Highlight.__default.Tokens(toDafny(code), toDafny(lang)), t => ({
+  kind: t.dtor_kind.is_Usual ? '' : t.dtor_kind.is_Comment ? 'comment' : t.dtor_kind.is_Quoted ? 'quoted' : t.dtor_kind.is_Number ? 'number' : 'word', text: fromDafny(t.dtor_text),
+}))
 
 // ----- Reminders -----
 
