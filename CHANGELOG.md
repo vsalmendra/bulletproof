@@ -2,6 +2,12 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.6.0 (2026-12-31)
+
+- A yellow banner reminds you when Google Drive is disconnected, so that you do not forget to reconnect.
+- Opening the app tries to reconnect by itself. For that, allow pop-ups for this site in your browser.
+- Nothing changes for your outlines.
+
 ## 0.5.1 (2026-12-28)
 
 - Behind the scenes: preparations for opening encrypted outlines with a fingerprint, a face or the PIN of your device. Encryption is still not offered in the menu.

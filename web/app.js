@@ -1105,11 +1105,43 @@ store.onStored = drive.soon
 const blank = () => core.isBlank(state)
 
 function connectDrive() {
-  drive.connect().then(() => clearNotice('drive'), e => {
+  clearNotice('reconnect')
+  drive.connect().then(() => { clearNotice('drive'); showDriveState() }, e => {
     if (!e.kind) console.error(e)
-    notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', () => {}]])
+    clearNotice('reconnect')
+    notice('drive', `${e.message} Your changes are still saved in this browser.`, [['Try again', connectDrive], ['Close', showDriveState]])
   })
 }
+
+const LATER = 'bulletproof.later' // when the reminder to reconnect may show again
+const RETRY = 10 * 60000 // between two tries to reconnect without a click
+let tried = 0, trying = false, blocked = false
+/** Reconnects without a click when the page is opened again. That needs a window
+    of Google, which closes by itself, so it only works where the browser allows
+    pop-ups. If it does not work, the reminder shows. */
+async function reconnect() {
+  const { on, state, account, at } = drive.status
+  if (!on || state !== 'sign-in' || !account || !at || document.hidden || !navigator.onLine || trying || Date.now() - tried < RETRY) return
+  trying = true
+  tried = Date.now()
+  try { await drive.connect() } catch (e) {
+    if (!e.kind) console.error(e)
+    blocked = !!e.blocked
+  } finally { trying = false }
+  showDriveState()
+}
+document.addEventListener('visibilitychange', reconnect)
+
+/** Reminds of an approval that has ended, so that it is not forgotten. */
+function remind() {
+  const { on, state, at, waiting } = drive.status
+  if (!on || state !== 'sign-in' || !at) return clearNotice('reconnect')
+  if (trying || notices.has('drive') || Date.now() < Number(localStorage.getItem(LATER))) return clearNotice('reconnect')
+  notice('reconnect', `Google Drive is disconnected. ${waiting ? 'Your new changes are only in this browser until you reconnect.' : 'What you write now stays in this browser until you reconnect.'}${
+    blocked ? ' Allow pop-ups for this site in your browser, and this happens by itself.' : ''}`,
+  [['Reconnect', connectDrive], ['Later', () => { localStorage.setItem(LATER, Date.now() + 3600000) }]])
+}
+setInterval(() => { if (!clearing) remind() }, 60000)
 /** Shows on the cloud how this browser compares with Google Drive. The check
     mark only shows when everything that was written here is there. */
 function showMark() {
@@ -1157,6 +1189,7 @@ function showDriveState() {
     notice('empty', 'This outline has not been read from Google Drive yet.', [['Reconnect', connectDrive]])
   } else clearNotice('empty')
   if (state === 'saved') { clearNotice('drive'); offerBackup(); locking.offer() }
+  remind()
 }
 $('drive').onclick = () => drive.status.state === 'sign-in' ? connectDrive() : showDrive()
 
@@ -1176,7 +1209,7 @@ function showGate(on) {
     el('h1', { textContent: blank() ? 'Welcome to Bulletproof' : 'Connect your Google Drive' }),
     el('p', { textContent: 'Your outlines are saved in your own Google Drive, each in a folder of its own. A copy stays in this browser, so you can go on without a connection.' }),
     ...blank() ? [] : [el('p', { textContent: 'The outline below is safe in this browser. Connect to go on writing, and it is saved to your Drive too.' })],
-    el('p', { textContent: 'The app can only see the files that it makes itself, and there is no server in between. Google gives access for an hour at a time. After that, click “Reconnect” when you want to save there again.' }),
+    el('p', { textContent: 'The app can only see the files that it makes itself, and there is no server in between. Google gives access for an hour at a time. After that, the app reminds you to reconnect.' }),
     el('p', {}, 'The app comes without any guarantee, so download a backup now and then. ', el('a', { href: 'about.html#warranty', textContent: 'No warranty' })),
     el('div', { className: 'actions' },
       el('button', { type: 'button', className: 'main', textContent: 'Connect Google Drive', onclick: connectDrive }),
@@ -1642,7 +1675,10 @@ if (store.damaged !== null) {
 offerBackup()
 if (!before) startWriting()
 
+trying = true // no reminder before it was tried
 showDriveState()
+trying = false
+reconnect()
 // Another device may have gone on with the session.
 await Promise.race([drive.started, new Promise(yes => setTimeout(yes, 5000))])
 if (navigator.locks) {

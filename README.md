@@ -107,7 +107,8 @@ In a folder, each file is a change, or a checkpoint with everything so far.
 - A few seconds after a change it is sent, and every half minute the page looks for changes of other devices. Changes in outlines that are not open, which had to wait for a connection, are sent too.
 - Files that a checkpoint has made unnecessary go to Drive's trash after 30 days.
 - The app asks for the `drive.file` permission, which only covers files that it made. Nothing is loaded from Google before you connect.
-- Without a server, Google gives access for an hour at a time. After that the page shows "Reconnect", and changes stay in the browser until you click it.
+- Without a server, Google gives access for an hour at a time. After that a banner reminds you to reconnect, and changes stay in the browser until then. "Later" hides it for an hour.
+- When the page is opened again, it tries to reconnect by itself. Google does this in a window that opens and closes again, so it only works if the browser allows pop-ups for the site.
 
 To run your own copy, make an OAuth client ID for a web application in the Google Cloud console and put it in `web/google.js`. It is not a secret.
 

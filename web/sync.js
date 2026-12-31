@@ -468,7 +468,7 @@ export function makeSync(data, flush, changed, convert) {
     started,
     soon,
     sync,
-    /** Asks Google for access. This has to come from a click. */
+    /** Asks Google for access. Without a click, most browsers block the window. */
     async connect() {
       const e = entry(), account = await getAccess(e.account || e.hint)
       if (!e.folder) await link(account)
