@@ -1,5 +1,6 @@
 include "Outline.dfy"
 include "Format.dfy"
+include "Kinds.dfy"
 
 // Every way to change an outline. Each operation returns a valid document, and
 // the ones that only rearrange are proved to keep every item and its content.
@@ -8,6 +9,7 @@ module Edits {
   import opened Text
   import opened Outline
   import Format
+  import Kinds
 
   // `next` is an identifier that no item has used yet.
   datatype Doc = Doc(items: seq<Item>, next: nat)
@@ -372,7 +374,8 @@ module Edits {
   {
     var x := d.items[i];
     var m := Format.MarksOf(x);
-    var above := Format.WithMarks(Item(0, x.depth, x.text[..a], "", x.done, false, []), Format.Cut(m, 0, a));
+    var kind := if a > 0 || Kinds.Next(Kinds.KindOf(x)) != "" then Kinds.KindOf(x) else "";
+    var above := Format.WithMarks(Kinds.WithKind(Item(0, x.depth, x.text[..a], "", x.done, false, []), kind), Format.Cut(m, 0, a));
     var below := Format.WithMarks(x.(text := x.text[b..]), Format.Cut(m, b, |x.text|));
     var d1 := SetItem(d, i, below);
     AddRows(d1, i, [above])

@@ -1,5 +1,6 @@
 include "Edits.dfy"
 include "View.dfy"
+include "Kinds.dfy"
 include "Paste.dfy"
 include "Mirror.dfy"
 
@@ -17,6 +18,7 @@ module App {
   import Format
   import Opml
   import Mirror
+  import opened Kinds
 
   // ----- State -----
 
@@ -177,10 +179,31 @@ module App {
     Shown(a, up) && m < |a.doc.items| && !a.doc.items[m].collapsed && m in OnScreenAt(a, up) && Unfolds(a, up, m).Some?
   }
 
-  // A row of the page, with the mirrors that it is under.
-  datatype Row = Row(item: Item, level: nat, parent: bool, at: seq<nat>, mirror: bool)
+  // A row of the page, with the mirrors that it is under. `number` is the place
+  // among the numbered items right above it, or 0.
+  datatype Row = Row(item: Item, level: nat, parent: bool, at: seq<nat>, mirror: bool, kind: string, number: nat)
+
+  // A mirror is what its original is.
+  function KindAt(s: seq<Item>, i: nat): string
+    requires i < |s|
+  {
+    if !Mirror.IsMirror(s[i]) then KindOf(s[i])
+    else match Mirror.TargetOf(s, i) case Some(j) => KindOf(s[j]) case None => ""
+  }
+
+  function NumberAt(s: seq<Item>, i: nat): (r: nat)
+    requires WF(s) && i < |s|
+    ensures r > 0 <==> KindAt(s, i) == "number"
+    decreases i
+  {
+    if KindAt(s, i) != "number" then 0
+    else match PrevSibling(s, i, false)
+      case None => 1
+      case Some(p) => 1 + NumberAt(s, p)
+  }
 
   function Rows(a: State): seq<Row>
+    requires Good(a)
   {
     var g := RegionAt(a, []);
     var on := OnScreenAt(a, []);
@@ -188,31 +211,32 @@ module App {
   }
 
   function RowOf(a: State, at: seq<nat>, level: nat, floor: nat, i: nat): Row
-    requires i < |a.doc.items|
+    requires Good(a) && i < |a.doc.items|
   {
     var s := a.doc.items;
     Row(s[i], level + if s[i].depth >= floor then s[i].depth - floor else 0,
         if Mirror.IsMirror(s[i]) then (match Unfolds(a, at, i) case Some(j) => HasChildren(s, j) case None => false) else HasChildren(s, i),
-        at, Mirror.IsMirror(s[i]))
+        at, Mirror.IsMirror(s[i]), KindAt(s, i), NumberAt(s, i))
   }
 
   // Adds the rows of a place, from the one at position k of `on`, without what
   // mirrors among them show.
   function RowsAt(a: State, at: seq<nat>, level: nat, floor: nat, on: seq<nat>, k: nat, acc: Stack<Row>): Stack<Row>
-    requires k <= |on| && forall i :: 0 <= i < |on| ==> on[i] < |a.doc.items|
+    requires Good(a) && k <= |on| && forall i :: 0 <= i < |on| ==> on[i] < |a.doc.items|
     decreases |on| - k
   {
     if k == |on| then acc else RowsAt(a, at, level, floor, on, k + 1, Push(acc, RowOf(a, at, level, floor, on[k])))
   }
 
   function RowsUnder(a: State, at: seq<nat>, level: nat, acc: Stack<Row>): Stack<Row>
+    requires Good(a)
   {
     RowsAt(a, at, level, RegionAt(a, at).floor, OnScreenAt(a, at), 0, acc)
   }
 
   // Unfolds the mirrors that are inside n other mirrors.
   function Unfold(a: State, list: seq<Row>, n: nat, k: nat, acc: Stack<Row>): Stack<Row>
-    requires k <= |list|
+    requires Good(a) && k <= |list|
     decreases |list| - k
   {
     if k == |list| then acc
@@ -225,6 +249,7 @@ module App {
 
   // Outer mirrors come first, and then the ones that they brought along.
   function UnfoldAll(a: State, list: seq<Row>, n: nat): seq<Row>
+    requires Good(a)
     decreases if n < MaxInside() then MaxInside() - n else 0
   {
     if n >= MaxInside() || !Waiting(list, n, 0) then list else UnfoldAll(a, Unfold(a, list, n, 0, Empty).Seq(), n + 1)
@@ -471,6 +496,7 @@ module App {
     | Duplicate(x: nat, y: nat)
     | ToggleDone(x: nat, y: nat)
     | SetCollapsed(id: nat, collapsed: bool)
+    | SetKind(x: nat, y: nat, kind: string)
     | AddLast
     | Paste(id: nat, a: nat, b: nat, own: string, html: string, plain: string)
     | Replace(items: seq<Item>)
@@ -523,6 +549,28 @@ module App {
     Item(0, depth, "", "", false, false, [])
   }
 
+  // The empty item that Enter puts after an item.
+  function BlankAfter(y: Item): (x: Item)
+    requires CleanItem(y)
+    ensures CleanItem(x) && x.depth == y.depth
+  {
+    WithKind(Blank(y.depth), Next(KindOf(y)))
+  }
+
+  // Makes the items from row b to e, without those nested under them, what `k`
+  // says. For a mirror that is its original.
+  function SetKinds(d: Doc, b: nat, e: nat, top: nat, k: string): (r: Doc)
+    requires Valid(d) && b <= e <= |d.items| && (k == "" || IsKind(k))
+    ensures Valid(r) && |r.items| == |d.items|
+    decreases e - b
+  {
+    if b == e then d
+    else if d.items[b].depth != top then SetKinds(d, b + 1, e, top, k)
+    else
+      var j := match Mirror.TargetOf(d.items, b) case Some(j) => j case None => b;
+      SetKinds(SetItem(d, j, WithKind(d.items[j], k)), b + 1, e, top, k)
+  }
+
   function IsEmpty(s: seq<Item>, i: nat): bool
     requires i < |s|
   {
@@ -540,6 +588,8 @@ module App {
     var new_ := Caret(d.next, TextField, 0);
     if RootRow(a) == Some(i) then
       Commit(a, AddRows(d, i + 1, [Blank(x.depth + 1)]), new_, NoGroup)
+    else if IsEmpty(s, i) && Leaves(KindOf(x)) then
+      Commit(a, SetItem(d, i, WithKind(x, "")), a.cursor, NoGroup)
     else if IsEmpty(s, i) && x.depth > g.floor && (i + 1 == |s| || s[i + 1].depth < x.depth) then
       Commit(a, Edits.Outdent(d, i, End(s, i), g.floor), a.cursor, NoGroup)
     else if from >= |x.text| then
@@ -550,7 +600,7 @@ module App {
         var j := Unfolds(a, a.at, i).value;
         Commit(a, AddRows(d, j + 1, [Blank(s[j].depth + 1)]), new_, NoGroup).(at := a.at + [x.id])
       else
-        Commit(a, AddRows(d, End(s, i), [Blank(x.depth)]), new_, NoGroup)
+        Commit(a, AddRows(d, End(s, i), [BlankAfter(x)]), new_, NoGroup)
     else
       var to' := if to < from then from else Clamp(to, |x.text|);
       Commit(a, Split(d, i, from, to'), Caret(x.id, TextField, 0), NoGroup)
@@ -570,7 +620,9 @@ module App {
   {
     var s := a.doc.items;
     var on := OnScreenNow(a);
-    if RootRow(a) == Some(i) || |s| == 1 then a
+    if RootRow(a) != Some(i) && Leaves(KindOf(s[i])) then
+      Commit(a, SetItem(a.doc, i, WithKind(s[i], "")), a.cursor, NoGroup)
+    else if RootRow(a) == Some(i) || |s| == 1 then a
     else if IsEmpty(s, i) then
       Commit(a, Edits.Delete(a.doc, i, i + 1), Near(a, on, i), NoGroup)
     else
@@ -821,6 +873,7 @@ module App {
         else Commit(a, left, AfterDelete(a, b, e), NoGroup)
       case Duplicate(_, _) => Commit(a, Edits.Duplicate(d, b, e), Caret(d.next, TextField, 0), NoGroup)
       case ToggleDone(_, _) => Commit(a, SetDone(d, b, e, !AllDone(d.items, b, e)), a.cursor, NoGroup)
+      case SetKind(_, _, k) => if k == "" || IsKind(k) then Commit(a, SetKinds(d, b, e, d.items[b].depth, k), a.cursor, NoGroup) else a
       case StyleRun(_, _, kind) => Commit(a, StyleRows(d, b, e, kind), a.cursor, NoGroup)
       case _ => a
   }
@@ -866,6 +919,7 @@ module App {
       else OnRun(a, c, x, y)
     case SetCollapsed(id, v) =>
       var i := IndexOf(s, id); if i < |s| then Commit(a, Edits.SetCollapsed(a.doc, i, v), a.cursor, NoGroup) else a
+    case SetKind(x, y, _) => OnRun(a, c, x, y)
     case AddLast => OnAddLast(a)
     case Paste(id, from, to, own, html, plain) =>
       var i := IndexOf(s, id); if i < |s| then OnPaste(a, i, from, to, Paste.Parse(own, html, plain)) else a

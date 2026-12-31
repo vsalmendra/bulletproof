@@ -1,13 +1,14 @@
-include "Outline.dfy"
+include "Kinds.dfy"
 
 // What a search asks for, and which items it finds.
 module Search {
   import opened Base
   import opened Text
   import opened Outline
+  import opened Kinds
 
   // Words are in lower case. A phrase was typed in quotes.
-  datatype Term = Word(word: string) | Phrase(phrase: string) | IsDone | HasNote
+  datatype Term = Word(word: string) | Phrase(phrase: string) | IsDone | IsTodo | HasNote
   datatype Ask = Ask(term: Term, not: bool)
 
   // Every choice needs one of its asks to be true. `a b OR c` is a, and b or c.
@@ -49,7 +50,7 @@ module Search {
   function TermOf(t: Token): Term
   {
     var w := Low(t.raw);
-    if t.quoted then Phrase(w) else if w == "is:complete" then IsDone else if w == "has:note" then HasNote else Word(w)
+    if t.quoted then Phrase(w) else if w == "is:complete" then IsDone else if w == "is:todo" then IsTodo else if w == "has:note" then HasNote else Word(w)
   }
 
   // Reads the tokens from i on. `done` are the parts before the last ">", `part`
@@ -87,6 +88,7 @@ module Search {
       case Word(w) => Finds(x.text, w) || Finds(x.note, w)
       case Phrase(w) => Contains(x.text, w) || Contains(x.note, w)
       case IsDone => x.done
+      case IsTodo => KindOf(x) == "todo"
       case HasNote => |x.note| > 0
   }
 
@@ -163,7 +165,7 @@ module Search {
   }
 
   // Whether row m is what the query asks for.
-  predicate Matches(s: seq<Item>, m: nat, q: Query)
+  opaque predicate Matches(s: seq<Item>, m: nat, q: Query)
     requires m < |s| && |q| > 0
     ensures Matches(s, m, q) <==> Fulfils(s[m], q[|q| - 1]) && Nested(s, m, q, |q| - 1)
   {
