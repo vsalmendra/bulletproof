@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.13.0 (2026-12-31)
+
+- On a phone: hold a finger on a bullet for its menu, the search opens over the whole bar, the calendar and the timers come up from the bottom, and everything is easier to tap.
+- Your data stays as it is.
+
 ## 0.12.0 (2026-12-31)
 
 - An encrypted outline can be downloaded as an encrypted backup, which opens with its password or recovery code.
