@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -402,6 +402,23 @@ export const itemOf = (state, id) => {
   const i = indexOf(state, id)
   return i < 0 ? null : { ...item(state.dtor_doc.dtor_items[i]), path: Array.from(calendar.Path(state, num(id)), item) }
 }
+
+// ----- Links between items -----
+
+const L = Links.__default
+/** What links to an item call it, or '' before `timing.giveRefs`. */
+export const refOf = (state, id) => {
+  const s = state.dtor_doc.dtor_items, own = Mirror.__default.OwnId(s, ident(id)), x = s.find(i => i.dtor_id.eq(own))
+  const ref = x && option(Outline.__default.Get(x.dtor_meta, toDafny('own-ref')))
+  return ref ? fromDafny(ref) : ''
+}
+/** What an address calls an item, or null if it is not one of an item. */
+export const refIn = address => { const r = option(L.RefIn(toDafny(address))); return r && fromDafny(r) }
+/** The item of a link, or null. */
+export const byRef = (state, ref) => option(L.Find(state.dtor_doc.dtor_items, toDafny(ref), num(0)))?.toNumber() ?? null
+export const linkTo = (app, ref) => app + fromDafny(L.Sign()) + ref
+/** The items that link to one. */
+export const backlinks = (state, ref) => Array.from(L.Backlinks(state.dtor_doc.dtor_items, toDafny(ref)), n => itemOf(state, n.toNumber()))
 
 /** Items whose text has all the words, to choose one from. Those that begin
     with the words come first. Leaves out the items of `except`, and mirrors. */

@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.14.0 (2026-12-31)
+
+- Link to other items: type [[ and the name of an item, or copy its link from the menu. The page of an item shows what links to it.
+- Your data stays as it is.
+
 ## 0.13.0 (2026-12-31)
 
 - On a phone: hold a finger on a bullet for its menu, the search opens over the whole bar, the calendar and the timers come up from the bottom, and everything is easier to tap.
