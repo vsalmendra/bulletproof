@@ -236,6 +236,7 @@ export function makeLocking(page, drive) {
       }), true]])).catch(notPasskey)
     ask('Use a passkey', el('div', {},
       el('p', { textContent: 'Your fingerprint, face or device PIN opens the outline then. It stays with your device, and the app never sees it.' }),
+      el('p', { textContent: 'Keep it in Google Password Manager, Apple Passwords or 1Password. Others, such as Bitwarden, often cannot open an outline.' }),
       el('p', { textContent: 'If you made a passkey for another outline or on another device, use that one: one touch opens all outlines that it was added to.' })),
     [['Cancel'], ['Use one that I have', use, another], ['Make a passkey', make, !another]])
   }

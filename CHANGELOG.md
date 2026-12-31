@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.18.1 (2026-12-31)
+
+- Behind the scenes: clearer messages about passkeys.
+
 ## 0.18.0 (2026-12-31)
 
 - See two places of your outline side by side: choose Open at the side in the menu of an item, or Side by side in the main menu.

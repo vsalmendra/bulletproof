@@ -14,7 +14,7 @@ class PasskeyError extends Error {
 }
 const secretOf = c => { const r = c.getClientExtensionResults().prf?.results?.first; return r ? new Uint8Array(r) : null }
 /** What went wrong, with what helps to find out why. `step` is where. */
-const useless = step => new PasskeyError('useless', `This passkey cannot open an outline. The device, browser or password manager that keeps it does not support that. Everything else stays as it was, and the password works. (Details: ${[step, keeper && `kept by ${keeper}`].filter(Boolean).join(', ')}.)`)
+const useless = step => new PasskeyError('useless', `This passkey cannot open an outline. The device, browser or password manager that keeps it does not support that. Google Password Manager, Apple Passwords and 1Password are known to work, and Bitwarden often does not. You can make another passkey and choose one of them. Everything else stays as it was, and the password works. (Details: ${[step, keeper && `kept by ${keeper}`].filter(Boolean).join(', ')}.)`)
 let keeper = '' // the number of the program that keeps the last passkey that was made
 /** That number, from what the program says about itself. */
 function keeperOf(c) {

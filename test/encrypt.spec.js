@@ -528,6 +528,7 @@ test('a passkey that gives no secret is not used', async ({ browser }) => {
   await press(page, 'Make a passkey')
   await press(page, 'Try the passkey')
   await expect(page.locator('dialog')).toContainText('cannot open an outline')
+  await expect(page.locator('dialog')).toContainText('Google Password Manager')
   await expect(page.locator('dialog')).toContainText('Details: it gave no secret')
   await press(page, 'Close')
   expect(drive.all.filter(f => f.name.startsWith('keys')).map(f => f.name)).toEqual(['keys 1.json'])
