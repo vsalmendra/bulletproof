@@ -57,6 +57,10 @@ svg { width: 20px; height: 20px; display: block; fill: none; stroke: currentColo
 #search:focus { border-color: var(--accent); outline: 0; background: var(--paper); }
 #completed, #more { height: 32px; border-radius: 7px; padding: 0 9px; color: var(--soft); }
 #completed:hover, #more:hover { background: var(--wash); color: var(--ink); }
+#reading:not([hidden]) { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 9px; border-radius: 7px; background: var(--pick); color: var(--ink); white-space: nowrap; }
+body.reading .text { cursor: auto; }
+body.reading .handle { touch-action: auto; }
+body.reading #add { display: none; }
 #completed:not(.off) .cross { display: none; }
 
 /* Notices */
@@ -263,6 +267,11 @@ dialog dd { margin: 0; text-align: right; }
 .pane .share .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--wash); overflow: hidden; }
 .pane .share .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
 .pane .total { font-weight: 650; border-top: 1px solid var(--line); padding-top: 7px; }
+.pane .focus { margin-top: 16px; }
+.pane .focus p { margin: 0 0 4px; color: var(--soft); }
+.pane .focus > div { display: grid; grid-template-columns: repeat(4, auto); justify-content: space-between; gap: 8px; }
+.pane .focus strong { display: block; font-size: 17px; font-variant-numeric: tabular-nums; }
+.pane .focus span { color: var(--soft); font-size: 12px; }
 .pane summary { font-weight: 650; cursor: pointer; }
 .pane .card { padding: 10px 0 4px; }
 .pane .card + .card { border-top: 1px solid var(--line); }
@@ -322,6 +331,7 @@ body.timed #page { padding-left: 62px; }
 }
 @media (max-width: 640px) {
   #completed { display: none; }
+  #reading span { display: none; }
   .task { gap: 5px; padding-left: 6px; }
   .task .chip:not(:empty) { max-width: 72px; }
 }

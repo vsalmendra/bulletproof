@@ -164,12 +164,6 @@ module Text {
     if i + 1 == |q| || IsBlank(q[i + 1]) then i + 1 else WordEnd(q, i + 1)
   }
 
-  // Every word has to occur in the text or in the note.
-  predicate Matches(text: string, note: string, words: seq<string>)
-  {
-    forall w :: w in words ==> Finds(text, w) || Finds(note, w)
-  }
-
   // A tag is found as a whole, so that #art does not find #article. Other
   // words can be a part of a word.
   predicate Finds(s: string, w: string)

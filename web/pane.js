@@ -162,8 +162,9 @@ export function makePane(page) {
     const choose = el('select', { ariaLabel: 'Period', onchange: () => { set({ period: choose.value }); report() } },
       ...periods.map(([label, value]) => el('option', { textContent: label, value, selected: value === prefs.period })))
     live.report = el('div')
+    live.focus = el('div', { className: 'focus' }, el('p', { textContent: 'Tracked time with a task running' }), el('div'))
     const reports = el('details', { open: prefs.report, ontoggle: () => set({ report: reports.open }) },
-      el('summary', { textContent: 'Report' }), choose, live.report)
+      el('summary', { textContent: 'Report' }), choose, live.report, live.focus)
     parts.push(el('section', { className: 'reports' }, reports))
 
     // Sessions
@@ -203,6 +204,12 @@ export function makePane(page) {
   }
 
   function report() {
+    const parts = ['Today', 'Yesterday', 'ThisWeek', 'ThisMonth'], names = Object.fromEntries(periods.map(([label, value]) => [value, label]))
+    const focus = core.focus(page.state, parts, page.wall())
+    live.focus.hidden = !focus.some(f => f.all)
+    live.focus.lastChild.replaceChildren(...focus.map(({ tasks, all }, i) => el('div', {
+      title: all ? `${core.units(Math.floor(tasks / 60) * 60000)} of ${core.units(Math.floor(all / 60) * 60000)}` : 'No time tracked',
+    }, el('strong', { textContent: all ? `${Math.round(tasks / all * 100)}%` : '–' }), el('span', { textContent: names[parts[i]] }))))
     const r = core.report(page.state, prefs.period, page.wall())
     const total = r.reduce((n, x) => n + x.seconds, 0)
     if (!total) return live.report.replaceChildren(el('p', { className: 'hint', textContent: 'No time tracked.' }))
@@ -297,7 +304,7 @@ export function makePane(page) {
   }
 
   function decorateAll() {
-    const list = core.taskRows(page.state)
+    const list = core.taskRows(page.state).filter(r => !r.untimed)
     const known = new Set(list.map(r => r.id))
     for (const [id, row] of page.rows) {
       if (known.has(id) || !row.querySelector('.task')) continue
@@ -307,7 +314,7 @@ export function makePane(page) {
       row.removeAttribute('data-on')
       row.removeAttribute('data-step')
     }
-    document.body.classList.toggle('timed', list.length > 0 || !!p.list)
+    document.body.classList.toggle('timed', !!p.list)
     for (const r of list) decorate(r)
   }
 

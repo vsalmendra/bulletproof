@@ -2,6 +2,13 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.8.0 (2026-12-31)
+
+- Search understands OR, -word, "exact words", is:complete, has:note, and shop > milk for milk somewhere under shop.
+- "Read only" in the menu lets you look through an outline without changing it by accident. On a phone, tapping an item then does not open the keyboard.
+- An item in a list of timed tasks can be left out with "No timer here" in its menu.
+- The time pane shows in how much of the tracked time a task was running. It counts from this version on.
+
 ## 0.7.0 (2026-12-31)
 
 - The name of the app next to its logo, and a "beta" label: the app is still changing, so keep backups.

@@ -40,7 +40,7 @@ export function makeCalendar(page) {
         button('‹', () => choose(m.first - 1), 'Previous month'), button('›', () => choose(m.first + m.count), 'Next month')),
       el('div', { className: 'grid' }, ...['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map(t => el('span', { textContent: t })), ...days),
       el('section', {}, el('h2', { textContent: say(day, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) }),
-        el('div', { className: 'buttons' }, button(pages.has(day) ? 'Open the page of this day' : 'Write on this day', () => page.run(timing.openDay(day), { focus: true }))),
+        (pages.has(day) || !page.reading) && el('div', { className: 'buttons' }, button(pages.has(day) ? 'Open the page of this day' : 'Write on this day', () => page.run(timing.openDay(day), { focus: true }))),
         ...items.map(x => el('button', { type: 'button', className: `found${x.done ? ' done' : ''}`, onclick: () => show(x) },
           fromDafny(x.text) || 'Untitled', x.path.length ? el('small', { textContent: x.path.map(p => fromDafny(p.text) || 'Untitled').join(' › ') }) : null)),
         items.length ? null : el('p', { className: 'hint', textContent: 'No items mention this day. Write a date such as 2026-12-15 or 15 Dec 2026 in any item to see it here.' })))

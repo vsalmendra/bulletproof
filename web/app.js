@@ -31,6 +31,8 @@ let state = await store.open(askKey)
 const spot = zoom => ({ zoom, outline: outlines.mine })
 store.begin(() => state)
 let shown = null // the last view that was drawn
+const READING = 'bulletproof.reading' // a setting of this browser: look, and change nothing
+let reading = localStorage.getItem(READING) === 'yes'
 const nameButton = el('button', { type: 'button', className: 'which', title: 'Outlines', onclick: () => $('menu').hidden ? showOutlines() : closeMenu() })
 nameButton.setAttribute('aria-haspopup', 'menu')
 const rows = new Map() // key of a row, see core.js -> its element
@@ -51,7 +53,7 @@ function run(c, { focus = true, zoomed = false } = {}) {
 /** Undo and redo. The log has the steps from before the page was opened, or
     before something else changed the outline. */
 function turn(c, name, here) {
-  if (!drive.status.on) return
+  if (!drive.status.on || reading) return
   if (here) return run(c)
   const id = store[name]()
   if (id !== null) run(cmd.setCursor({ id, field: 'text', pos: 1e9 }))
@@ -89,6 +91,7 @@ function paint(box, x) {
 
 const textBox = label => {
   const t = el('div', { className: 'text', spellcheck: true })
+  if (reading) return t
   t.setAttribute('contenteditable', 'plaintext-only')
   if (t.contentEditable !== 'plaintext-only') t.contentEditable = 'true'
   t.setAttribute('role', 'textbox')
@@ -96,12 +99,32 @@ const textBox = label => {
   return t
 }
 
+/** While reading, no text can be typed in, so no keyboard comes up either. */
+function setReading(on) {
+  syncCursor()
+  if (document.activeElement?.closest('#outline, #title')) document.activeElement.blur()
+  if (shown.cursor) state = core.step(state, cmd.setCursor(null))
+  suggest.hide()
+  reading = on
+  if (on) localStorage.setItem(READING, 'yes')
+  else localStorage.removeItem(READING)
+  redraw()
+}
+/** Draws every row again from nothing. */
+function redraw() {
+  for (const row of rows.values()) row.remove()
+  rows.clear()
+  titleBox.replaceChildren()
+  delete titleBox.dataset.id
+  draw()
+}
+
 function drawNote(row, body, item, cursor) {
   const want = item.note.length > 0 || (cursor && cursor.id === item.id && cursor.field === 'note')
   let note = body.querySelector('.note')
   if (!want) { note?.remove(); return }
   if (!note) {
-    note = el('textarea', { className: 'note', rows: 1 })
+    note = el('textarea', { className: 'note', rows: 1, readOnly: reading })
     note.setAttribute('aria-label', 'Note')
     body.append(note)
     row.fresh = true
@@ -140,6 +163,8 @@ const systemItems = {
 function draw() {
   const v = core.view(state)
   shown = v
+  document.body.classList.toggle('reading', reading)
+  $('reading').hidden = !reading
   const range = selectedRows(v)
   const touched = []
 
@@ -289,7 +314,7 @@ function reveal(box) {
 /** Where the cursor is in the page, as the application describes it. */
 function pageCursor() {
   const box = document.activeElement
-  if (!box?.matches?.('.text, .note')) return null
+  if (reading || !box?.matches?.('.text, .note')) return null
   const s = box.value ?? box.textContent
   const [a, b] = caretIn(box)
   return { id: idOf(box), field: box.matches('.note') ? 'note' : 'text', pos: core.toPoints(s, b), from: core.toPoints(s, a), box, a, b, length: s.length }
@@ -302,6 +327,7 @@ function syncCursor() {
 }
 
 document.addEventListener('focusin', e => {
+  if (reading) return
   document.body.classList.toggle('editing', !!e.target.closest?.('#outline, #title'))
   if (!e.target.matches?.('.text, .note')) return
   const id = idOf(e.target), field = e.target.matches('.note') ? 'note' : 'text'
@@ -499,6 +525,7 @@ document.addEventListener('keydown', e => {
     return done(actions.search)
   }
   if (!p && !mod && !alt && !e.target.closest?.('input, textarea')) {
+    if (reading) return // the space bar scrolls
     if (code === 'Space' && !shift && pane.space()) return e.preventDefault()
     if (code === 'KeyI' && !shift && pane.interrupt()) return e.preventDefault()
   }
@@ -748,7 +775,7 @@ document.addEventListener('copy', e => copyOut(e, false))
 document.addEventListener('cut', e => copyOut(e, true))
 
 document.addEventListener('paste', e => {
-  if (e.target.closest?.('#search, .pane, .note, dialog, select')) return
+  if (reading || e.target.closest?.('#search, .pane, .note, dialog, select')) return
   const data = e.clipboardData
   const parts = [data.getData(OWN), data.getData('text/html'), data.getData('text/plain')]
   if (!parts.some(Boolean)) return
@@ -787,7 +814,7 @@ document.addEventListener('pointerdown', e => {
     return
   }
   const text = e.target.closest('#outline .text')
-  if (!text) return
+  if (!text || reading) return
   const c = shown.cursor
   if (e.shiftKey && c) {
     e.preventDefault()
@@ -796,7 +823,7 @@ document.addEventListener('pointerdown', e => {
 })
 // The browser would otherwise move the focus after a shift-click.
 document.addEventListener('mousedown', e => {
-  if (e.target.closest('.handle, #touchbar') || (e.shiftKey && e.target.closest('#outline .text'))) e.preventDefault()
+  if (e.target.closest('.handle, #touchbar') || (!reading && e.shiftKey && e.target.closest('#outline .text'))) e.preventDefault()
 })
 
 document.addEventListener('pointermove', e => {
@@ -831,7 +858,7 @@ function endDrag() {
 function dragOver(e) {
   if (e.pointerId !== press.pointer) return
   if (!press.drag) {
-    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return
+    if (reading || Math.hypot(e.clientX - press.x, e.clientY - press.y) < 6) return
     press.drag = true
     // Dragging one of the selected items drags all of them.
     const picked = selectedRows(shown)
@@ -885,6 +912,7 @@ document.addEventListener('dragstart', e => { if (e.target.closest?.('#outline, 
 
 $('add').onclick = () => run(cmd.addLast())
 $('completed').onclick = actions.hideDone
+$('reading').onclick = () => setReading(false)
 
 // ----- Search -----
 
@@ -909,10 +937,11 @@ function searchKey(e) {
     $('search').value = ''
     search()
     $('search').blur()
-    if (shown.rows.length) run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
+    if (shown.rows.length && !reading) run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
   } else if (e.key === 'Enter' || e.key === 'ArrowDown') {
     e.preventDefault()
     search()
+    if (reading) return $('search').blur()
     if (shown.rows.length) run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
   }
 }
@@ -957,8 +986,10 @@ const keys = (win, onMac) => mac ? onMac : win
 
 function rowMenu(id, anchor) {
   const x = shown.rows.find(r => r.id === id)
+  if (reading) return openMenu(anchor, [{ label: 'Zoom in', act: () => zoom(id) }, { label: 'Edit the outline', act: () => setReading(false) }])
   const picked = selectedRows(shown)
   const t = picked.has(id) ? target() : [id, id]
+  const task = core.taskRows(state).find(r => r.id === id), untimed = !!task && core.isUntimed(state, id)
   openMenu(anchor, [
     { label: x.done ? 'Uncomplete' : 'Complete', keys: keys('Ctrl+Enter', '⌘↩'), act: () => run(cmd.toggleDone(...t)) },
     { label: x.note.length ? 'Edit note' : 'Add note', keys: keys('Shift+Enter', '⇧↩'), act: () => run(cmd.setCursor({ id, field: 'note', pos: 1e9 })) },
@@ -966,8 +997,8 @@ function rowMenu(id, anchor) {
     '-',
     ...(core.isTimed(state, id) || !shown.timed
       ? [{ label: core.isTimed(state, id) ? 'Stop using as timed tasks' : 'Use as timed tasks', act: () => { const on = !core.isTimed(state, id); run(core.timing.toggleTimed(id)); if (on) zoom(id) } }] : []),
-    ...(core.taskRows(state).some(r => r.id === id) ? [{ label: 'Edit time…', act: () => editTime(id) }] : []),
-    ...(shown.timed ? [{ label: 'Single task or steps', act: () => run(core.timing.toggleSingle(id)) }] : []),
+    ...(task && !task.untimed ? [{ label: 'Edit time…', act: () => editTime(id) }, { label: 'Single task or steps', act: () => run(core.timing.toggleSingle(id)) }] : []),
+    ...(untimed || (task && !task.untimed) ? [{ label: untimed ? 'Use the timer here' : 'No timer here', act: () => run(core.timing.toggleUntimed(id)) }] : []),
     '-',
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },
     { label: 'Move down', keys: keys('Alt+Shift+↓', '⌘⇧↓'), act: () => run(cmd.moveDown(...t)) },
@@ -986,16 +1017,17 @@ $('more').onclick = () => {
   openMenu($('more'), [
     { label: 'Download backup', act: download },
     ...outlines.all.length > 1 ? [{ label: 'Download all outlines', act: () => downloadAll().catch(failed) }] : [],
-    ...on ? [{ label: 'Restore from backup…', act: () => $('file').click() }] : [],
+    ...on && !reading ? [{ label: 'Restore from backup…', act: () => $('file').click() }] : [],
     el('label', {}, 'Offer a backup', every),
     { label: on ? 'Google Drive…' : 'Connect Google Drive', act: on ? showDrive : connectDrive },
     ...on ? locking.menu() : [],
     { label: 'Clear all data…', act: startClear },
     '-',
-    ...on ? [{ label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone },
-    { label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
-    { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo },
-    '-'] : [],
+    ...on ? [{ label: 'Read only', checked: reading, act: () => setReading(!reading) },
+    { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone }] : [],
+    ...on && !reading ? [{ label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
+    { label: 'Redo', keys: keys('Ctrl+Y', '⌘⇧Z'), act: actions.redo }] : [],
+    ...on ? ['-'] : [],
     { label: 'Keyboard shortcuts', keys: keys('Ctrl+/', '⌘/'), act: showHelp },
     { label: 'Release notes', act: showReleases },
     ...canInstall() ? [{ label: 'Install as an app…', act: install }] : [],
@@ -1022,6 +1054,8 @@ function showHelp() {
     ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
     ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
     ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'],
+    ['Search: one of two words', 'milk OR bread'], ['Search: without a word', '-milk'], ['Search: exact words', '"fresh milk"'],
+    ['Search: completed, with a note', 'is:complete, has:note'], ['Search: somewhere under an item', 'shop > milk'],
     ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
     ['Highlight', keys('Ctrl+Shift+H', '⌘⇧H')], ['Link', keys('Ctrl+K', '⌘K')], ['Tag, person', '#, @'],
     ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
@@ -1481,6 +1515,7 @@ const around = {
   // One pane is open at a time.
   opened() { calendar.set(false) },
   get calendarOpen() { return calendar.open },
+  get reading() { return reading },
 }
 const calendar = makeCalendar(around)
 const pane = makePane(around)
@@ -1660,7 +1695,7 @@ function goBack(place) {
 
 /** Puts the cursor in an outline that has nothing in it yet. */
 function startWriting() {
-  if (!matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
+  if (!reading && !matchMedia('(pointer: coarse)').matches && core.count(state) === 1 && shown.rows.length) {
     run(cmd.setCursor({ id: shown.rows[0].id, field: 'text', pos: 1e9 }))
   }
 }

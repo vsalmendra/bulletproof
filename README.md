@@ -14,7 +14,8 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Notes under an item. Notes have no formatting.
 - `#tags` and `@mentions`, suggested while typing. Clicking one searches for it, and `#art` does not find `#article`.
 - Mirrors: the same item in several places. See below.
-- Search that ignores case, in Latin, Greek and Cyrillic.
+- Search that ignores case, in Latin, Greek and Cyrillic. All words have to be there, in any order. `milk OR bread` finds either, `-milk` leaves out what has the word, `"fresh milk"` finds exactly that, `is:complete` completed items (also while they are hidden), `has:note` items with a note, and `shop > milk` what is somewhere under an item with "shop". `-` works before all of them, and `shop >` finds everything under "shop".
+- "Read only" in the menu shows the outline without letting anything change by accident. A tap on an item then does not open the keyboard of a phone. The setting belongs to the browser. Timers go on, and other devices still send their changes.
 - When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running.
 - Undo and redo for everything, including a restore. The history is still there after a reload, and only takes back your own changes and not those of other tabs and devices.
 - Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
@@ -25,7 +26,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 
 The menu has a list of keyboard shortcuts. They follow Workflowy's.
 
-Compared to Workflowy it leaves out sharing, boards, headings and other item types, comments, attachments, starred pages, "move to", links to items, and search operators.
+Compared to Workflowy it leaves out sharing, boards, headings and other item types, comments, attachments, starred pages, "move to", and links to items.
 
 ## Installing it
 
@@ -67,6 +68,8 @@ A project is an item at the top level, and time is tracked for the project of th
 - **When tracking began.** Forgot to start it? Click "Since 12:00" in the pane to move the start of what is being tracked, also to an earlier day. It cannot be in the future. If it overlaps an earlier entry, the pane says so and offers to begin where that one ended. Changing the text of the running entry does the same.
 - **Sessions.** A session is a countdown. At zero it beeps, goes on below zero and beeps every 5 minutes until it is ended. Each session is an item under "Time tracking → Sessions". A timed task that is completed while a session is open shows that session, and the session counts it.
 - **Timed tasks.** Any item can be used as a list of timed tasks. The innermost items under it are the tasks, unless an item is marked as a single task (◆), which makes the items under it steps. "Start task" times the first open task, and the triangle of a row (▶) times that one. When it is completed, the next one follows, and after the last one the timer stops. A task is meant to take 10 minutes. Click its time, or choose "Edit time…" in its menu, to allot it another time or to correct the time spent on it. These changes are not part of the undo history.
+- **Items without a timer.** An item in a list of timed tasks that only gives information can be left out with "No timer here" in its menu. It and everything under it are then not tasks, and never keep a list from being finished.
+- **Share of time on tasks.** Under the reports, the pane says for today, yesterday, this week and this month in how much of the tracked time a task was timed too. Each entry stores this when it ends (`own-worked`), so entries from before version 0.8.0, and those typed by hand, are left out.
 
 Tracking goes on when the page is closed. A session and the time on a task go on if the page is back within a minute, and otherwise end when the page was last open. The same happens when the computer sleeps for more than 5 minutes.
 
@@ -134,6 +137,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | --- | --- | --- |
 | `Outline.dfy` | Items and how they nest | Inserting and removing never changes how other items are nested |
 | `Edits.dfy` | Every change to an outline | The result is always a valid outline. Moving, indenting and outdenting keep every item and its content |
+| `Search.dfy` | What a search asks for, and which items it finds | `a > b` finds exactly the items that match b and are nested under one that matches a |
 | `View.dfy` | What is on screen | A row is listed exactly when no folded or hidden item contains it, or, in a search, when it matches or leads to a match |
 | `Markup.dfy`, `Opml.dfy` | Backup format | Reading a written outline gives back every item, with its text, note, state, metadata and place |
 | `Paste.dfy` | Clipboard | Pasted lines are nested exactly as their indentation shows |
@@ -141,8 +145,8 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `App.dfy` | State, commands and undo | No command can make the outline invalid. Undo gives back the outline from before the last command. The cursor is always at a visible row |
 | `Mirror.dfy` | Mirrors | After every change, each mirror has an original that exists and the same text, note and state. Making them agree never changes an original. A mirror that takes the place of a deleted original gets everything that was nested under it. No item counts twice in a timed list |
 | `Dates.dfy` | Dates and times | A date or number that is written can be read back |
-| `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step, and to the first one in order. A total is the item's own time plus the totals of its children, and becomes what it is set to by hand |
-| `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both |
+| `Tasks.dfy` | Timed tasks | Time goes to an open task that is not a step or left out, and to the first one in order. A total is the item's own time plus the totals of its children, and becomes what it is set to by hand |
+| `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both. The time on tasks is never more than the time tracked |
 | `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |

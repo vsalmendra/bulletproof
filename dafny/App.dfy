@@ -12,6 +12,7 @@ module App {
   import opened Outline
   import opened Edits
   import opened View
+  import Find = Search
   import Paste
   import Format
   import Opml
@@ -103,16 +104,19 @@ module App {
     OnScreenAt(a, a.at)
   }
 
+  // A search for completed items shows them, also while they are hidden.
+  predicate HidesDone(a: State) { a.hideDone && !Find.WantsDone(Find.Parse(a.query)) }
+
   function OnScreenAt(a: State, at: seq<nat>): (r: seq<nat>)
     ensures forall k :: 0 <= k < |r| ==> r[k] < |a.doc.items|
   {
     var g := RegionAt(a, at);
-    var words := Words(a.query);
-    OnScreenRowsSpec(a.doc.items, g.lo, g.hi, a.hideDone, words);
-    var r := OnScreenRows(a.doc.items, g.lo, g.hi, a.hideDone, words);
+    var q := Find.Parse(a.query);
+    OnScreenRowsSpec(a.doc.items, g.lo, g.hi, HidesDone(a), q);
+    var r := OnScreenRows(a.doc.items, g.lo, g.hi, HidesDone(a), q);
     assert forall k :: 0 <= k < |r| ==> r[k] in r;
     // An item that is being edited stays while it does not match a search.
-    if |words| == 0 || !a.cursor.Caret? || at != a.at then r
+    if |q| == 0 || !a.cursor.Caret? || at != a.at then r
     else
       var i := IndexOf(a.doc.items, a.cursor.id);
       if g.lo <= i < g.hi then WithRow(r, i) else r
@@ -155,7 +159,7 @@ module App {
     ensures r.Some? ==> r.value < |a.doc.items|
   {
     var s := a.doc.items;
-    if |at| >= MaxInside() || !Mirror.IsMirror(s[m]) || |Words(a.query)| > 0 then None
+    if |at| >= MaxInside() || !Mirror.IsMirror(s[m]) || |Find.Parse(a.query)| > 0 then None
     else match Mirror.TargetOf(s, m)
       case None => None
       case Some(j) =>
@@ -360,7 +364,7 @@ module App {
       var up := r.at[..|r.at| - 1];
       var m := IndexOf(a.doc.items, r.at[|r.at| - 1]);
       assert Shown(a2, a2.at);
-      assert |Words(a2.query)| == 0;
+      assert |Find.Parse(a2.query)| == 0;
       assert m in OnScreenAt(a2, up);
       assert RegionAt(Settle(a), up) == RegionAt(a2, up);
       assert OnScreenAt(Settle(a), up) == OnScreenAt(a2, up);
@@ -376,8 +380,8 @@ module App {
     var s := a.doc.items;
     var g := RegionOf(a1);
     assert RegionOf(r) == g && RootRow(r) == RootRow(a1);
-    var words := Words(a1.query);
-    var base := OnScreenRows(s, g.lo, g.hi, a1.hideDone, words);
+    var q := Find.Parse(a1.query);
+    var base := OnScreenRows(s, g.lo, g.hi, HidesDone(a1), q);
     assert forall k :: k in base ==> k in OnScreenNow(a1) && k in OnScreenNow(r) by {
       WithRowKeeps(base, if a1.cursor.Caret? then IndexOf(s, a1.cursor.id) else 0);
       WithRowKeeps(base, if r.cursor.Caret? then IndexOf(s, r.cursor.id) else 0);

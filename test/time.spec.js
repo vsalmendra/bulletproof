@@ -343,3 +343,38 @@ test('every button of the pane and the bar has a name', async ({ page }) => {
   await page.getByRole('button', { name: 'Show completed items' }).click()
   expect(await nameless()).toBe(0)
 })
+
+test('an item in a timed list can be left out of the timer', async ({ page }) => {
+  await timed(page)
+  const menu = async (text, name) => {
+    await row(page, text).hover()
+    await row(page, text).locator('.dots').click()
+    await page.getByRole('menuitem', { name }).click()
+  }
+  await expect(pane(page)).toContainText('(4 tasks × 10min)')
+  await menu('Plant bulbs', 'No timer here')
+  await expect(pane(page)).toContainText('(2 tasks × 10min)')
+  await expect(page.locator('#outline .task')).toHaveCount(2)
+  await button(page, 'Start task').click()
+  await row(page, 'Dig the beds').locator('.text').click()
+  await page.keyboard.press('Control+Enter')
+  // The next task is the one after it.
+  await expect(row(page, 'Water')).toHaveAttribute('data-on', '')
+  await menu('Plant bulbs', 'Use the timer here')
+  await expect(page.locator('#outline .task')).toHaveCount(5)
+})
+
+test('the report shows how much of the time had a task', async ({ page }) => {
+  await timed(page)
+  await button(page, 'Track time').click()
+  await page.clock.runFor(1000)
+  for (let i = 0; i < 6; i++) await page.clock.runFor(60000)
+  await button(page, 'Start task').click()
+  for (let i = 0; i < 2; i++) await page.clock.runFor(60000)
+  const focus = pane(page).locator('.focus > div > div')
+  await expect(focus).toHaveText(['25%Today', '–Yesterday', '25%This week', '25%This month'])
+  await button(page, 'Stop task').click()
+  for (let i = 0; i < 8; i++) await page.clock.runFor(60000)
+  await button(page, 'Stop').click()
+  await expect(focus.first()).toHaveText(/^1[23]%Today$/)
+})

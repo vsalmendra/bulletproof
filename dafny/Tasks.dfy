@@ -18,6 +18,7 @@ module Tasks {
   function MsKey(): string { "own-ms" }            // milliseconds spent on this item itself
   function BreaksKey(): string { "own-breaks" }    // interruptions of this item itself
   function SingleKey(): string { "single" }    // "yes" on a task whose children are only steps
+  function UntimedKey(): string { "untimed" }  // "yes" on an item that is only there to be read, with all that is under it
   function AllottedKey(): string { "allotted" }  // minutes for a task, if not the usual ones
   function SessionKey(): string { "own-session" }  // the reference of the session it was completed in
   function RefKey(): string { "own-ref" }          // a permanent name for an item, for others to refer to
@@ -34,10 +35,15 @@ module Tasks {
 
   // The rows of a timed list are the rows from lo up to hi.
 
-  // A step is nested under an item that is marked as a single task.
+  // Whether nothing under an item is a task: it is a single task itself, or
+  // none at all.
+  predicate Closed(x: Item) { Flag(x, SingleKey()) || Flag(x, UntimedKey()) }
+
+  // A step is nested under an item that is marked as a single task, or as one
+  // that has no time.
   ghost predicate Step(s: seq<Item>, lo: nat, j: int)
   {
-    exists i :: lo <= i < j && Within(s, i, j) && Flag(s[i], SingleKey())
+    exists i :: lo <= i < j && Within(s, i, j) && Closed(s[i])
   }
 
   // The first position at or after i that is not a step, given that i is not.
@@ -46,10 +52,10 @@ module Tasks {
     requires i < |s|
     ensures i < r <= |s|
   {
-    if Flag(s[i], SingleKey()) then End(s, i) else i + 1
+    if Closed(s[i]) then End(s, i) else i + 1
   }
 
-  predicate Open(x: Item) { !x.done && Named(x) }
+  predicate Open(x: Item) { !x.done && Named(x) && !Flag(x, UntimedKey()) }
 
   // The order of a list in which children come before their parent.
   ghost predicate Earlier(s: seq<Item>, i: int, j: int)
@@ -98,11 +104,11 @@ module Tasks {
     ensures AfterSteps(s, j) < |s| ==> !Step(s, lo, AfterSteps(s, j))
   {
     var n := AfterSteps(s, j);
-    if Flag(s[j], SingleKey()) {
+    if Closed(s[j]) {
       forall k | j < k < n ensures Step(s, lo, k) { assert Within(s, j, k); }
     }
     if n < |s| && Step(s, lo, n) {
-      var i :| lo <= i < n && Within(s, i, n) && Flag(s[i], SingleKey());
+      var i :| lo <= i < n && Within(s, i, n) && Closed(s[i]);
       if i < j { assert Within(s, i, j); assert Step(s, lo, j); }
       else if i > j { assert Within(s, j, i) && Within(s, j, n); }
     }
@@ -249,11 +255,30 @@ module Tasks {
     i < j && (Named(s[i]) || AnyNamed(s, i + 1, j))
   }
 
+  // The same, without items that have no time and what is under them.
+  predicate AnyTask(s: seq<Item>, i: nat, j: nat)
+    requires i <= |s| && j <= |s|
+    decreases |s| - i
+  {
+    i < j && if Flag(s[i], UntimedKey()) then AnyTask(s, End(s, i), j) else Named(s[i]) || AnyTask(s, i + 1, j)
+  }
+
   // A leaf is a task without tasks under it, or one that counts as single.
   predicate Leaf(s: seq<Item>, i: nat)
     requires i < |s|
   {
-    Named(s[i]) && (Flag(s[i], SingleKey()) || !AnyNamed(s, i + 1, End(s, i)))
+    Named(s[i]) && !Flag(s[i], UntimedKey()) && (Flag(s[i], SingleKey()) || !AnyTask(s, i + 1, End(s, i)))
+  }
+
+  // An item that has no time is never the next task, nor one that is left to do.
+  lemma UntimedIsNoTask(s: seq<Item>, list: nat, i: nat)
+    requires list < i < |s| && i < End(s, list)
+    requires exists k :: list < k <= i && Within(s, k, i) && Flag(s[k], UntimedKey())
+    ensures ActiveTask(s, list) != Some(i)
+  {
+    ActiveTaskSpec(s, list);
+    var k :| list < k <= i && Within(s, k, i) && Flag(s[k], UntimedKey());
+    if k < i { assert Closed(s[k]) && Step(s, list + 1, i); }
   }
 
   // How many leaves from i up to j are still open, without steps.
@@ -317,7 +342,7 @@ module Tasks {
     requires c <= |s| && e <= |s|
     decreases |s| - c
   {
-    c >= e || ((!Named(s[c]) || (s[c].done && Value(s[c], SessionKey()) == session)) && ChildrenIn(s, End(s, c), e, session))
+    c >= e || ((!Named(s[c]) || Flag(s[c], UntimedKey()) || (s[c].done && Value(s[c], SessionKey()) == session)) && ChildrenIn(s, End(s, c), e, session))
   }
 
   // The session to show at a row. It is left out if the parent shows the same
@@ -366,6 +391,14 @@ module Tasks {
       var p := Parent(s, j);
       assert forall i :: 0 <= i < j && Within(s, i, j) ==> i <= p;
       assert forall i :: 0 <= i < p ==> (Within(s, i, j) <==> Within(s, i, p));
-      p >= lo && (Flag(s[p], SingleKey()) || IsStep(s, lo, p))
+      p >= lo && (Closed(s[p]) || IsStep(s, lo, p))
+  }
+
+  // Whether row j has no time, because of itself or of an item around it.
+  function IsUntimed(s: seq<Item>, lo: nat, j: nat): bool
+    requires WF(s) && j < |s|
+    decreases j
+  {
+    Flag(s[j], UntimedKey()) || (s[j].depth > 0 && Parent(s, j) >= lo && IsUntimed(s, lo, Parent(s, j)))
   }
 }

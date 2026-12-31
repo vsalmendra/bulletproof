@@ -119,6 +119,8 @@ const T = Timer.Command
 export const timing = {
   toggleTimed: id => T.create_ToggleTimed(ident(id)),
   toggleSingle: id => T.create_ToggleSingle(ident(id)),
+  /** Whether an item in a timed list has no time, with what is under it. */
+  toggleUntimed: id => T.create_ToggleUntimed(ident(id)),
   /** The length of sessions. */
   setLength: minutes => T.create_SetLength(num(minutes)),
   /** The time spent on an item in all, and the minutes that it is meant to take (0 for the usual ones). */
@@ -294,6 +296,7 @@ const taskRow = r => ({
   id: r.dtor_id.toNumber(), active: r.dtor_active, pinned: r.dtor_pinned, step: r.dtor_step, single: r.dtor_single,
   open: r.dtor_open, ms: r.dtor_ms.toNumber(), breaks: r.dtor_breaks.toNumber(), estimate: r.dtor_estimate.toNumber(),
   session: fromDafny(r.dtor_session), leaf: r.dtor_leaf, allotted: r.dtor_allotted.toNumber(), under: r.dtor_under.toNumber(),
+  untimed: r.dtor_untimed,
 })
 const session = x => ({
   id: x.dtor_id.toNumber(), name: fromDafny(x.dtor_name), start: x.dtor_start.toNumber(),
@@ -329,13 +332,19 @@ export const sessions = (state, now = Date.now()) => Array.from(clock.Sessions(s
 export const report = (state, period, wall) =>
   Array.from(clock.ReportFor(state, Entries.Period['create_' + period](), num(wall)), r => ({ name: fromDafny(r.dtor_name), seconds: r.dtor_seconds.toNumber() }))
     .sort((a, b) => b.seconds - a.seconds)
+/** How much of the tracked time had a task, for each of the periods, in seconds. */
+export const focus = (state, periods, wall, now = Date.now()) =>
+  Array.from(clock.FocusFor(state, _dafny.Seq.of(...periods.map(p => Entries.Period['create_' + p]())), num(wall), num(now)), f => ({ tasks: f.dtor_tasks.toNumber(), all: f.dtor_all.toNumber() }))
 export const marked = (state, what) => option(clock.MarkedItem(state, Entries.__default[what]()))?.toNumber() ?? null
-export const isTimed = (state, id) => {
+const hasKey = (state, id, key) => {
   const s = state.dtor_doc.dtor_items
   const own = Mirror.__default.OwnId(s, ident(id))
   const x = s.find(i => i.dtor_id.eq(own))
-  return !!x && Outline.__default.Get(x.dtor_meta, toDafny('timed')).is_Some
+  return !!x && Outline.__default.Get(x.dtor_meta, toDafny(key)).is_Some
 }
+export const isTimed = (state, id) => hasKey(state, id, 'timed')
+/** Whether the item itself is marked as one without time. */
+export const isUntimed = (state, id) => hasKey(state, id, 'untimed')
 
 export const taskHue = (ms, minutes = 10) => clock.TaskHue(num(ms), num(minutes)).toNumber()
 export const sessionHue = (left, planned) => clock.SessionHue(num(left), num(planned)).toNumber()

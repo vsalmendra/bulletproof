@@ -492,3 +492,33 @@ test('the start of tracking can be changed', () => {
   go(timing.pause(noon + 900), noon + 900)
   assert.ok(core.save(s).includes('2026-12-15 11:59 – 12:15 House'))
 })
+
+test('search operators', () => {
+  let s = paste('shop\n\tfresh milk\n\tmilk, not fresh\n\t\tbread\nbread\n\teat -it OR "not"\ngarden')
+  const id = t => core.view(s).rows.find(r => core.fromDafny(r.text) === t).id
+  s = core.step(s, cmd.setNote(id('garden'), 'water it', 0, false))
+  s = core.step(s, cmd.toggleDone(id('fresh milk'), id('fresh milk')))
+  s = core.step(s, cmd.setCursor(null))
+  // The items that are found, without those that only lead to them.
+  const find = q => core.view(core.step(s, cmd.search(q))).rows.map(r => core.fromDafny(r.text))
+  assert.deepEqual(find('garden OR bread'), ['shop', 'milk, not fresh', 'bread', 'bread', 'garden'])
+  assert.deepEqual(find('fresh milk'), ['shop', 'fresh milk', 'milk, not fresh'])
+  assert.deepEqual(find('"fresh milk"'), ['shop', 'fresh milk'])
+  assert.deepEqual(find('"fresh mi'), ['shop', 'fresh milk'])
+  assert.deepEqual(find('milk -not'), ['shop', 'fresh milk'])
+  assert.deepEqual(find('milk -"fresh milk"'), ['shop', 'milk, not fresh'])
+  assert.deepEqual(find('fresh is:complete OR not'), ['shop', 'fresh milk', 'milk, not fresh'])
+  assert.deepEqual(find('milk -is:complete'), ['shop', 'milk, not fresh'])
+  assert.deepEqual(find('has:note'), ['garden'])
+  assert.deepEqual(find('shop > bread'), ['shop', 'milk, not fresh', 'bread'])
+  assert.deepEqual(find('shop > milk > bread'), ['shop', 'milk, not fresh', 'bread'])
+  assert.deepEqual(find('milk > shop'), [])
+  assert.deepEqual(find('bread >'), ['bread', 'eat -it OR "not"'])
+  // What is not finished yet changes nothing.
+  for (const q of ['garden -', 'garden OR', 'garden "']) assert.deepEqual(find(q), ['garden'])
+  assert.equal(find('-').length, find('').length)
+  // Completed items are found while they are hidden.
+  s = core.step(s, cmd.toggleHideDone())
+  assert.deepEqual(find('fresh'), ['shop', 'milk, not fresh'])
+  assert.deepEqual(find('is:complete'), ['shop', 'fresh milk'])
+})
