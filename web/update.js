@@ -1,4 +1,5 @@
 // Reloads the page when a new version of it is online.
+import { atSide } from './side.js'
 import { hashOf, keep, online } from './files.js'
 
 const mine = document.querySelector('meta[name=version]').content
@@ -26,9 +27,9 @@ async function get(v) {
 /** `page.ready()` tells whether a reload would interrupt or lose something, and
     `page.place()` saves everything and describes what is on screen. */
 export function watchForUpdates(page) {
-  if (!mine) return
+  if (!mine || atSide) return
   let touched = Date.now(), looked = Date.now(), ready = null, busy = false
-  for (const type of ['keydown', 'pointerdown', 'pointermove', 'input', 'wheel', 'scroll', 'paste']) {
+  for (const type of ['keydown', 'pointerdown', 'pointermove', 'input', 'wheel', 'scroll', 'paste', 'used']) {
     addEventListener(type, () => { touched = Date.now() }, { capture: true, passive: true })
   }
   async function check() {
@@ -54,6 +55,7 @@ export function watchForUpdates(page) {
 
 /** What was on screen before a reload by this file, or null. */
 export function placeBefore() {
+  if (atSide) return null
   try {
     const place = JSON.parse(sessionStorage.getItem(PLACE))
     sessionStorage.removeItem(PLACE)

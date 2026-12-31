@@ -1,6 +1,7 @@
 // Browser storage: the outline, what was on screen, and when it was last
 // backed up. The outline is in a log of changes, see journal.js. Each outline has
 // all of this for itself.
+import { mineOnly } from './side.js'
 import * as core from './core.js'
 import { makeJournal } from './journal.js'
 import { command as cmd } from './core.js'
@@ -10,7 +11,7 @@ import { keys, makeVault, toBase64 } from './vault.js'
 const BASE = baseOf(outlines.mine)
 const OUTLINE = `${BASE}.outline` // from older versions, which had all of it in one text
 const MOVED = `${BASE}.moved` // which text that was when the log took it over
-const VIEW = `${BASE}.view`
+const VIEW = mineOnly(`${BASE}.view`)
 const BACKUP = `${BASE}.backup`
 const TIMER = `${BASE}.timer` // from older versions
 const DAMAGED = `${BASE}.damaged`
@@ -238,6 +239,9 @@ export const store = {
     const state = this.state()
     localStorage.setItem(VIEW, JSON.stringify({ zoom: core.zoomIndex(state), hideDone: core.view(state).hideDone }))
   },
+
+  /** Takes over what other tabs stored. */
+  pull: () => journal.pull(),
 
   /** Saves before the page is hidden or closed, when there may be no time to wait. */
   async leave() {

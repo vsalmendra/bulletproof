@@ -12,12 +12,13 @@
 // Each is tied to its place, so that they cannot be swapped. The change from
 // one to the other gives the database a new version, which closes it in all
 // other tabs, so none of them goes on in the old way.
+import { mineOnly } from './side.js'
 import * as log from './log.js'
 import { fromBase64, toBase64 } from './vault.js'
 
 const STATE = 'state'
 const VAULT = 'vault' // what is stored about the encryption, if there is any
-const SESSION = 'bulletproof.steps.name' // names the undo history of this tab
+const SESSION = mineOnly('bulletproof.steps.name') // names the undo history of this tab
 const MAX = 200 // steps that can be undone
 
 const result = r => new Promise((yes, no) => { r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error) })
@@ -55,7 +56,7 @@ function newTab() {
     rest start with. With `quiet` nobody sees the outline, and there is no undo. */
 export function makeJournal(page, name, { quiet = false } = {}) {
   const TAIL = `${name}.tail.`
-  const STEPS = `${name}.steps` // the last steps, if the page closed before they were stored
+  const STEPS = mineOnly(`${name}.steps`) // the last steps, if the page closed before they were stored
   const tab = newTab()
   let db = null
   let stored = log.start(tab) // what is in the database, as far as this tab knows

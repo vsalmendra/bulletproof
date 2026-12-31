@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.18.0 (2026-12-31)
+
+- See two places of your outline side by side: choose Open at the side in the menu of an item, or Side by side in the main menu.
+- Your data stays as it is.
+
 ## 0.17.0 (2026-12-31)
 
 - Any item can be shown as a board, with columns and cards to drag around: type /board in it, or use its menu.

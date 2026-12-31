@@ -1,5 +1,6 @@
 // The side pane for time tracking, and what timed tasks show in their rows.
 // The numbers come from the Dafny code.
+import { atSide } from './side.js'
 import * as core from './core.js'
 import { command as cmd, timing } from './core.js'
 import { $, el, narrow, svg } from './dom.js'
@@ -23,7 +24,7 @@ export function makePane(page) {
   const box = $('pane')
   let prefs = { open: false, minutes: false, period: 'Today', log: false, report: innerWidth > 900 }
   try { Object.assign(prefs, JSON.parse(localStorage.getItem(PREFS))) } catch { /* start with the defaults */ }
-  if (narrow()) prefs.open = false // it would cover the outline
+  if (narrow() || atSide) prefs.open = false // it would cover the outline
   const set = change => {
     Object.assign(prefs, change)
     try { localStorage.setItem(PREFS, JSON.stringify(prefs)) } catch { /* reported for the outline */ }
@@ -372,9 +373,9 @@ export function makePane(page) {
     /** Draws soon. Used while typing, which should not wait for this. */
     later() { clearTimeout(waiting); waiting = setTimeout(() => this.draw(), 250) },
     /** Opens the pane when the page is a timed list. */
-    arrived() { if (p.list && !prefs.open && !narrow()) { set({ open: true }); this.draw() } },
+    arrived() { if (p.list && !prefs.open && !narrow() && !atSide) { set({ open: true }); this.draw() } },
     close() { if (prefs.open) { set({ open: false }); this.draw() } },
-    toggle() { set({ open: !prefs.open }); this.draw() },
+    toggle() { if (!atSide) set({ open: !prefs.open }); this.draw() },
     space() {
       if (p.tracking) pause()
       else if (p.project) track(p.project.id)

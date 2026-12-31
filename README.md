@@ -29,6 +29,7 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
 
 - Show an item as a board: type `/board`, or use "Show as a board" in its menu. The items under it are columns and theirs are cards. Drag them, or move them with Alt+Shift+← → (⌃⇧← →). They stay ordinary items, which the outline shows where they were.
+- Two places side by side, on screens with room for them: "Open at the side" in the menu of an item, or "Side by side" in the main menu. To the outline, the second place is like one more tab: each side has its own page, cursor and undo history, and shows what the other changes.
 - A calendar that collects every item with a date. See below.
 - Track time on projects, count down a session, and time tasks. See below.
 

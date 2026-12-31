@@ -5,6 +5,7 @@
 //
 // The ciphers are from the noble libraries. They work without waiting, which is
 // needed to note the last words while the page is closed.
+import { atSide } from './side.js'
 import { xchacha20poly1305 } from './noble-ciphers-chacha.js'
 import { argon2idAsync } from './noble-hashes-argon2.js'
 import { hkdf } from './noble-hashes-hkdf.js'
@@ -170,7 +171,7 @@ function takeKept() {
     if (Math.abs(Date.now() - at) < MOMENT) for (const [id, key] of keys) held.set(id, fromBase64(key))
   } catch { /* it asks again */ }
 }
-takeKept()
+if (!atSide) takeKept() // the page next to it has them
 
 export const keys = {
   hold(id, key) { held.set(id, key) },
@@ -201,7 +202,7 @@ others?.addEventListener('message', e => {
   if (e.data.lock) { locking = true; keys.onLock() }
 })
 globalThis.addEventListener?.('pagehide', () => {
-  if (locking || !held.size) return
+  if (locking || !held.size || atSide) return
   try { sessionStorage.setItem(KEPT, JSON.stringify({ at: Date.now(), keys: [...held].map(([id, key]) => [id, toBase64(key)]) })) } catch { /* it asks again */ }
 })
 globalThis.addEventListener?.('pageshow', e => { if (e.persisted) try { sessionStorage.removeItem(KEPT) } catch { /* there is nothing */ } })
