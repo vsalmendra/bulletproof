@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { argon2id } from '../dist/noble-hashes-argon2.js'
 import { xchacha20poly1305 } from '../dist/noble-ciphers-chacha.js'
-import { addPasskey, fromBase64, grade, isSealed, makeLock, makeVault, meet, newCode, newVault, nextStep, openLocks, openWithPasskey, removePasskey, setPassword, toBase64 } from '../dist/vault.js'
+import { addPasskey, findSealed, fromBase64, grade, isSealed, makeLock, makeVault, meet, newCode, newVault, nextStep, openBackup, openLocks, openWithPasskey, removePasskey, sealBackup, setPassword, toBase64 } from '../dist/vault.js'
 
 const hex = b => Buffer.from(b).toString('hex')
 const bytes = s => new Uint8Array(Buffer.from(s, 'hex'))
@@ -76,4 +76,15 @@ test('a passkey opens the key, and is never the only way in', async () => {
   assert.deepEqual(removePasskey(locks, about.locks[0].id), locks)
   const next = await makeLock(about.id, key, 'password', 'another long password')
   assert.deepEqual(setPassword(locks, next), [about.locks[1], lock, next])
+})
+
+test('an encrypted backup', async () => {
+  const code = newCode(), v = await newVault('lantern bicycle orchard', code)
+  const about = { ...v.about, locks: [...v.about.locks, await makeLock(v.id, v.key, 'passkey', new Uint8Array(32), { cred: 'x' })] }
+  const text = sealBackup(makeVault(about, v.key), '<opml>Grüße 🌱</opml>'), file = findSealed(text)
+  assert.deepEqual(file.locks.map(l => l.kind), ['password', 'code'])
+  assert.ok(!text.includes('opml>'))
+  assert.equal(openBackup(file, await openLocks(file, code)), '<opml>Grüße 🌱</opml>')
+  assert.throws(() => openBackup({ ...file, id: 'other' }, new Uint8Array(32)), /damaged/)
+  for (const other of ['', '<opml/>', '{', '{}', '{"format":"x"}', 'null']) assert.equal(findSealed(other), null)
 })

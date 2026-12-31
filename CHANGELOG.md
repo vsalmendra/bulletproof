@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.12.0 (2026-12-31)
+
+- An encrypted outline can be downloaded as an encrypted backup, which opens with its password or recovery code.
+- Your data stays as it is. Backups that you have still work.
+
 ## 0.11.0 (2026-12-31)
 
 - A timed task that takes too long now beeps and offers more minutes. Without an answer, its timer stops after 10 minutes and the task is labelled "overrun".
