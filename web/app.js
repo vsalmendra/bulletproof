@@ -16,6 +16,7 @@ import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
 import { choose } from './choose.js'
 import { releases } from './releases.js'
+import { drawCode } from './code.js'
 import { makeReminders } from './remind.js'
 import { watchForUpdates, placeBefore } from './update.js'
 import { canInstall, install } from './install.js'
@@ -214,6 +215,7 @@ function draw() {
     drawLead(row, body, x)
     paint(body.firstChild, x)
     drawNote(row, body, x, v.cursor)
+    drawCode(body, x)
     if (row !== at) outline.insertBefore(row, at)
     else at = at.nextSibling
     if (row.fresh) { touched.push(row); row.fresh = false }
@@ -236,6 +238,7 @@ function draw() {
     titleBox.className = `${v.title.done ? 'done' : ''}${own ? ' system' : ''}`
     paint(titleBox.firstChild, v.title)
     drawNote(titleBox, titleBox, v.title, v.cursor)
+    drawCode(titleBox, v.title)
     growNotes([titleBox])
   } else { titleBox.replaceChildren(); delete titleBox.dataset.id }
 
@@ -1159,6 +1162,21 @@ document.addEventListener('click', e => {
   if (pane.clicked(e.target)) return
   const act = e.target.closest('#touchbar button')
   if (act) actions[act.dataset.do]()
+})
+// A code block shows colours or a diagram until somebody writes in it.
+document.addEventListener('focusout', e => {
+  if (!e.target.matches?.('.note')) return
+  const id = idOf(e.target), x = shown.title?.id === id ? shown.title : shown.rows.find(r => r.id === id)
+  if (x) drawCode(e.target.parentNode, x)
+})
+document.addEventListener('click', e => {
+  const box = e.target.closest('.shown')
+  if (!box || reading || !getSelection().isCollapsed) return
+  const spot = box.querySelector('pre') && (document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? document.caretRangeFromPoint?.(e.clientX, e.clientY))
+  const node = spot?.offsetNode ?? spot?.startContainer, pre = node && box.querySelector('pre')
+  let at = 0
+  if (pre?.contains(node)) { const r = document.createRange(); r.setStart(pre, 0); r.setEnd(node, spot.offset ?? spot.startOffset); at = r.toString().length }
+  run(cmd.setCursor({ id: idOf(box), field: 'note', pos: core.toPoints(box.parentNode.querySelector('.note').value, at) }))
 })
 document.addEventListener('dragstart', e => { if (e.target.closest?.('#outline, #title')) e.preventDefault() })
 

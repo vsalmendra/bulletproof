@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.16.0 (2026-12-31)
+
+- Code blocks have colours, and one that begins with the word mermaid is drawn as a diagram.
+- Your data stays as it is.
+
 ## 0.15.1 (2026-12-31)
 
 - Behind the scenes: preparations for passkeys.
