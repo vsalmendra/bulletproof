@@ -2,7 +2,9 @@
 // and off, changing the password, and passkeys. How it works is in vault.js,
 // passkey.js, journal.js and sync.js.
 import { $, el } from './dom.js'
+import { lockDue } from './core.js'
 import { outlines } from './outlines.js'
+import { atSide } from './side.js'
 import { canUsePasskeys, forget, makePasskey, usePasskey } from './passkey.js'
 import { aboutOf } from './sync.js'
 import { addPasskey, grade, keys, makeLock, makeVault, newCode, newVault, openBackup, openLocks, openWithPasskey, passkeysOf, removePasskey, setPassword } from './vault.js'
@@ -262,12 +264,55 @@ export function makeLocking(page, drive) {
       busy('Turning off encryption…', () => drive.move(null)).catch(failed))
   }
 
+  // ----- Locking by itself -----
+
+  const RULE = 'bulletproof.lock', USED = 'bulletproof.used'
+  const rule = () => { try { return { after: 0, leaving: false, ...JSON.parse(localStorage.getItem(RULE)) } } catch { return { after: 0, leaving: false } } }
+  let used = Date.now(), left = null, tried = false
+  const use = () => { used = Date.now(); tried = false }
+  for (const type of ['keydown', 'pointerdown', 'pointermove', 'wheel', 'scroll', 'used']) addEventListener(type, use, { capture: true, passive: true })
+  /** Locks if it is time to. This runs every second. */
+  function check() {
+    if (atSide || tried || working || !drive.sealed) return
+    const { after, leaving } = rule(), now = Date.now()
+    if (!after && !leaving) return
+    // Other tabs say here when they were used.
+    let other = 0
+    try {
+      other = Math.min(Number(localStorage.getItem(USED)) || 0, now)
+      if (used - other > 5000) localStorage.setItem(USED, used)
+    } catch { /* then each tab counts by itself */ }
+    if (!lockDue({ now, used: Math.max(used, other), left, after, leaving, timing: page.timing() })) return
+    tried = true // once, if it cannot be locked now
+    page.lock()
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { left = Date.now(); setTimeout(check, 1600); return }
+    check()
+    left = null
+    if (tried) return
+    use()
+    try { if (rule().leaving) localStorage.setItem(USED, used) } catch { /* see above */ }
+  })
+  function chooseRule() {
+    const now = rule(), minutes = [[0, 'Never'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [60, 'After 1 hour']]
+    const after = el('select', { ariaLabel: 'Lock when it is not used' }, ...minutes.map(([m, textContent]) => el('option', { value: m * 60000, textContent, selected: m * 60000 === now.after })))
+    const leaving = el('input', { type: 'checkbox', checked: now.leaving })
+    ask('Lock by itself', el('div', {},
+      field('When it is not used', after),
+      el('label', { className: 'check' }, leaving, ' Also when I go to another app or tab'),
+      el('p', { textContent: 'This is for all encrypted outlines in this browser. While a session or a task is running, the outline stays open, because locking would stop its time.' })),
+    [['Cancel'], ['Save', () => { try { localStorage.setItem(RULE, JSON.stringify({ after: Number(after.value), leaving: leaving.checked })) } catch (e) { failed(e) } }, true]])
+  }
+
   return {
+    check,
     /** Whether a dialog only waits. What other devices wrote can be shown then. */
     get working() { return working },
     /** What the menu offers. */
     menu: () => drive.sealed ? [
       { label: 'Lock', act: page.lock },
+      { label: 'Lock by itself…', act: chooseRule },
       { label: 'Change password…', act: changePassword },
       ...usable || passkeysOf(drive.about).length ? [{ label: 'Passkeys…', act: showPasskeys }] : [],
       { label: 'Turn off encryption…', act: turnOff },

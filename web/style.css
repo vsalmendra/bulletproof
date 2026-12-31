@@ -171,6 +171,7 @@ dialog .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap
 dialog .actions button { padding: 6px 14px; border-radius: 7px; background: var(--wash); }
 dialog .actions .main { background: var(--accent); color: var(--paper); font-weight: 600; }
 dialog .field { display: grid; gap: 4px; margin: 0 0 14px; }
+dialog .check { display: block; margin: 0 0 14px; }
 dialog .field span { color: var(--soft); font-size: 13.5px; }
 dialog .field input, dialog .field select { padding: 7px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: inherit; font: inherit; }
 .releases { max-height: calc(100dvh - 190px); overflow-y: auto; font-size: 14px; line-height: 21px; }
