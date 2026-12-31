@@ -14,11 +14,14 @@ export function makeDrive() {
     /** Connects a device, which is a browser context. */
     async attach(context) {
       let token = 0
+      // Browsers only let a click open a window.
+      await context.addInitScript(() => addEventListener('click', e => { window.pressed = !!e.target.closest('button') }, true))
       await context.route('https://accounts.google.com/gsi/client', r => r.fulfill({
         contentType: 'text/javascript',
         body: `window.google = { accounts: { oauth2: {
           hasGrantedAllScopes: () => true,
-          initTokenClient: c => ({ requestAccessToken: o => { window.asked = { ...c, ...o }; setTimeout(() => window.refuse
+          initTokenClient: c => ({ requestAccessToken: o => { window.asked = { ...c, ...o }; const click = window.pressed || localStorage.getItem('test.popups'); setTimeout(() => !click
+            ? c.error_callback({ type: 'popup_failed_to_open' }) : window.refuse
             ? c.error_callback({ type: 'popup_closed' })
             : c.callback({ access_token: 'good ' + (window.chosen ?? o.login_hint ?? 'someone@example.com'), expires_in: 3599 }), 10) } }),
         } } }`,

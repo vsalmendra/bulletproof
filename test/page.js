@@ -17,9 +17,12 @@ export function wait(page) {
 /** Makes the page start as if its outline had been connected to Google Drive
     before, and the approval had ended. Without that it cannot be changed. */
 export const connected = context => context.addInitScript(() => {
+  // A browser that blocks pop-ups, so nothing goes to Google.
+  window.google = { accounts: { oauth2: { initTokenClient: c => ({ requestAccessToken() { c.error_callback({ type: 'popup_failed_to_open' }) } }) } } }
   if (location.hostname !== 'localhost' || localStorage.getItem('bulletproof.outlines')) return
   localStorage.setItem('bulletproof.outlines', JSON.stringify([{ id: '', name: 'My outline', account: 'someone@example.com', folder: 'none', main: true }]))
   localStorage.setItem('bulletproof.sync', JSON.stringify({ at: 1 }))
+  localStorage.setItem('bulletproof.later', '1e15') // no reminder to reconnect
 })
 
 export const test = base.extend({

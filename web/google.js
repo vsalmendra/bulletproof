@@ -1,6 +1,7 @@
 // Requests to Google: signing in, and files on Google Drive. There is no
-// server, so the browser gets a token that lasts an hour, and only a click can
-// get the next one.
+// server, so the browser gets a token that lasts an hour. The next one needs a
+// window of Google, which browsers only let a click open unless the user allows
+// pop-ups for the site.
 const CLIENT = '957839214024-14fho36l4gtafnf6vn4pcjk349uastkm.apps.googleusercontent.com'
 const SCOPE = 'https://www.googleapis.com/auth/drive.file' // only files that this app made
 const SIGN_IN = 'https://accounts.google.com/gsi/client'
@@ -32,8 +33,9 @@ export const tokens = {
 }
 
 let script = null
-/** Google's script is only loaded when the user asks to connect. */
+/** Google's script is only loaded once the user has asked to connect. */
 const loadScript = () => script ??= new Promise((yes, no) => {
+  if (globalThis.google?.accounts?.oauth2) return yes()
   const s = document.createElement('script')
   s.src = SIGN_IN
   s.onload = yes
@@ -46,10 +48,10 @@ const loadScript = () => script ??= new Promise((yes, no) => {
 async function signIn(hint) {
   await loadScript()
   return new Promise((yes, no) => {
-    const failed = e => no(new DriveError('sign-in', {
+    const failed = e => no(Object.assign(new DriveError('sign-in', {
       popup_failed_to_open: 'The browser blocked the window of Google.', popup_closed: 'The window of Google was closed.',
       access_denied: 'Google did not give access.',
-    }[e] ?? `Google did not give access (${e}).`))
+    }[e] ?? `Google did not give access (${e}).`), { blocked: e === 'popup_failed_to_open' }))
     google.accounts.oauth2.initTokenClient({
       client_id: CLIENT, scope: SCOPE,
       callback: r => {
@@ -63,7 +65,7 @@ async function signIn(hint) {
 }
 
 /** Asks Google for access, and gives the address of the account that the user
-    chose. This has to come from a click. */
+    chose. Without a click, most browsers block the window. */
 export async function getAccess(hint) {
   const { token, until } = await signIn(hint)
   const account = await makeDrive(() => token).account()
