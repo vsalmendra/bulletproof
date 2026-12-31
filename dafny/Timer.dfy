@@ -45,6 +45,9 @@ module Timer {
   function SeenKey(): string { "own-seen" }
   function TimingSeenKey(): string { "own-timing-seen" }
 
+  function LimitKey(): string { "own-limit" }      // when a task goes overtime, in milliseconds, if it is later than usual
+  function OverrunKey(): string { "own-overrun" }  // "yes" on a task whose time was stopped because nobody answered
+
   // Before version 0.5.0, a session belonged to a timed list, and its time went
   // to the tasks. This key had the list's reference.
   function ListKey(): string { "own-list" }
@@ -180,7 +183,7 @@ module Timer {
     case PutText(_, text) => x.(text := ToText(text))
     case PutNote(_, note) => x.(note := ToNote(note))
     case PutOn(_, k, v) => if Key(k) then x.(meta := Put(x.meta, k, ToNote(v))) else x
-    case ResetList(_) => x.(meta := Drop(Drop(x.meta, MsKey()), BreaksKey()))
+    case ResetList(_) => x.(meta := Drop(Drop(Drop(Drop(x.meta, MsKey()), BreaksKey()), LimitKey()), OverrunKey()))
     case _ => x
   }
 
@@ -475,7 +478,7 @@ module Timer {
     requires Good(t)
     ensures Good(r)
   {
-    if !Due(Items(t), now) then t
+    if !Due(Items(t), now) then Overtime(t, now)
     else
       var t := Separate(t);
       var s := Items(t);
@@ -912,6 +915,118 @@ module Timer {
     case Some(l) => Record(t, TaskTime(s, now) + [DropKey(s[l].id, TimingSinceKey()), DropKey(s[l].id, TimingSeenKey()), Halt(TimingKey())])
   }
 
+  // ----- Overtime -----
+
+  // A task goes overtime when it has had half as much time again as it was
+  // allotted, or later if more was asked for.
+  function LimitOf(x: Item): (r: nat)
+  {
+    var usual := Allotted(x) * 90000;
+    if Amount(x, LimitKey()) > usual then Amount(x, LimitKey()) else usual
+  }
+
+  // How long the time goes on after that when nobody answers.
+  function WaitTime(): nat { 600000 }
+
+  // The task that receives time, and how much it has had.
+  function WorkingOn(s: seq<Item>, now: nat): (r: Option<(nat, nat)>)
+    ensures r.Some? ==> r.value.0 < |s|
+  {
+    match Receiving(s)
+    case None => None
+    case Some(id) => var k := IndexOf(s, id); if k == |s| then None else Some((k, Amount(s[k], MsKey()) + TaskElapsed(s, now)))
+  }
+
+  // For how long the task has been overtime.
+  function Over(s: seq<Item>, now: nat): Option<nat>
+  {
+    match WorkingOn(s, now)
+    case None => None
+    case Some((k, ms)) => if ms >= LimitOf(s[k]) then Some(ms - LimitOf(s[k])) else None
+  }
+
+  // Runs every second. A task that was stopped before gets a few more minutes
+  // when it is started again.
+  function Overtime(t: State, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var s := Items(t);
+    match WorkingOn(s, now)
+    case None => t
+    case Some((k, ms)) =>
+      var x := s[k];
+      if Flag(x, OverrunKey()) then Record(t, [DropKey(x.id, OverrunKey()), PutKey(x.id, LimitKey(), NatText(ms + 300000))])
+      else if ms < LimitOf(x) + WaitTime() then t
+      // This much is not from waiting: the task had it before it was started,
+      // or in a version without a limit. So it stays, and the question comes.
+      else if ms >= LimitOf(x) + WaitTime() + 60000 then Record(t, [PutKey(x.id, LimitKey(), NatText(ms))])
+      else StopOverrun(t, x, ms - LimitOf(x), now)
+  }
+
+  // Stops the time on the task, and takes back what it had since the limit.
+  function StopOverrun(t: State, x: Item, over: nat, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    var t1 := StopTask(t, now);
+    Record(t1, [PutKey(x.id, MsKey(), NatText(LimitOf(x))), PutKey(x.id, OverrunKey(), "yes")] + LessWorked(Items(t1), over))
+  }
+
+  function LessWorked(s: seq<Item>, over: nat): seq<Change>
+  {
+    match EntryRow(s)
+    case None => []
+    case Some(e) =>
+      var had := Amount(s[e], WorkedKey());
+      if Value(s[e], WorkedKey()) == "" then [] else [PutKey(s[e].id, WorkedKey(), NatText(if had > over then had - over else 0))]
+  }
+
+  // Without an answer, the time on a task ends when the waiting time is over,
+  // and no other timer does.
+  lemma OvertimeEnds(t: State, now: nat)
+    requires Good(t) && WorkingOn(Items(t), now).Some?
+    requires var (k, ms) := WorkingOn(Items(t), now).value; var x := Items(t)[k];
+             !Flag(x, OverrunKey()) && LimitOf(x) + WaitTime() <= ms < LimitOf(x) + WaitTime() + 60000
+    ensures !Runs(Items(Overtime(t, now)), TimingKey())
+    ensures forall k :: TimerKey(k) && k != TimingKey() ==> Same(Items(t), Items(Overtime(t, now)), k)
+  {
+    TimerKeys();
+    var (k, ms) := WorkingOn(Items(t), now).value;
+    var x := Items(t)[k];
+    StopTaskStops(t, now);
+    var t1 := StopTask(t, now);
+    var c := [PutKey(x.id, MsKey(), NatText(LimitOf(x))), PutKey(x.id, OverrunKey(), "yes")] + LessWorked(Items(t1), ms - LimitOf(x));
+    var q := Overtime(t, now);
+    assert q == Record(t1, c);
+    assert AllQuiet(c, TimingKey());
+    AllSame(t1.doc, c, TimingKey());
+    assert Same(Items(t1), Items(q), TimingKey());
+    forall j | TimerKey(j) && j != TimingKey() ensures Same(Items(t), Items(q), j) {
+      assert AllQuiet(c, j);
+      AllSame(t1.doc, c, j);
+      assert Same(Items(t), Items(t1), j);
+    }
+  }
+
+  function MoreTime(t: State, minutes: nat, now: nat): (r: State)
+    requires Good(t)
+    ensures Good(r)
+  {
+    match WorkingOn(Items(t), now)
+    case None => t
+    case Some((k, ms)) => Record(t, [PutKey(Items(t)[k].id, LimitKey(), NatText(ms + minutes * 60000))])
+  }
+
+  // More time changes when a task goes overtime, and not the time it has had.
+  lemma MoreTimeKeeps(x: Item, ms: nat, minutes: nat)
+    requires CleanItem(x) && minutes > 0
+    ensures var y := Item1(x, PutKey(x.id, LimitKey(), NatText(ms + minutes * 60000)));
+            Amount(y, MsKey()) == Amount(x, MsKey()) && LimitOf(y) > ms
+  {
+    AmountPut(x, LimitKey(), ms + minutes * 60000);
+  }
+
   // ----- Interruptions -----
 
   function Interrupt(t: State, now: nat): (r: State)
@@ -1029,6 +1144,7 @@ module Timer {
     | Finish(wall: nat)
     | Work(list: nat, task: Option<nat>)       // on a task, or on the next one of the list
     | Rest
+    | More(minutes: nat)                       // for a task that is overtime
     | Break
     | Unbreak
     | Tock(gap: nat, wall: nat)                // time passes
@@ -1238,7 +1354,8 @@ module Timer {
       // What was counted until now is replaced too.
       var t := Flush(t, now);
       var i := IndexOf(Items(t), id);
-      if i == |Items(t)| then t else Record(t, [PutKey(id, MsKey(), NatText(OwnTime(Items(t), i, ms)))])
+      if i == |Items(t)| then t
+      else Record(t, [PutKey(id, MsKey(), NatText(OwnTime(Items(t), i, ms))), DropKey(id, LimitKey()), DropKey(id, OverrunKey())])
     case SetAllotted(id, n) =>
       Record(t, [if n == 0 then DropKey(id, AllottedKey()) else PutKey(id, AllottedKey(), NatText(if n > 6000 then 6000 else n))])
     case DropItem(id) =>
@@ -1260,6 +1377,7 @@ module Timer {
     case Finish(wall) => EndSession(t, wall, now)
     case Work(list, task) => StartTask(t, list, task, now)
     case Rest => StopTask(t, now)
+    case More(minutes) => MoreTime(t, minutes, now)
     case Break => Interrupt(t, now)
     case Unbreak => Uninterrupt(t)
     case Tock(gap, wall) => Beat(t, gap, wall, now)
@@ -1321,7 +1439,8 @@ module Timer {
     ensures RunningKey() != OpenKey() && RunningKey() != TimingKey() && OpenKey() != TimingKey()
     ensures forall k :: TimerKey(k) ==> k !in [ListKey(), PlannedKey(), SpentKey(), TasksKey(), LogKey(), LengthKey(), PinKey(),
               SinceKey(), TimingSinceKey(), SeenKey(), TimingSeenKey(), StartKey(), EndKey(), ProjectKey(), NameKey(), RefKey(),
-              MsKey(), BreaksKey(), SessionKey(), MarkKey(), MirrorKey(), Mirror.Format.FormatKey(), TimedKey(), WorkedKey()]
+              MsKey(), BreaksKey(), SessionKey(), MarkKey(), MirrorKey(), Mirror.Format.FormatKey(), TimedKey(), WorkedKey(),
+              LimitKey(), OverrunKey()]
   {
     assert RunningKey()[4] == 'r' && RunningKey()[5] == 'u' && OpenKey()[4] == 'o' && TimingKey()[4] == 't' && TimingKey()[5] == 'i';
     assert ListKey()[4] == 'l' && PlannedKey()[4] == 'p' && SpentKey()[4] == 's' && TasksKey()[5] == 'a' && LogKey()[4] == 'l';
@@ -1329,7 +1448,7 @@ module Timer {
     assert |TimingSeenKey()| == 15 && StartKey()[4] == 's' && EndKey()[4] == 'e' && ProjectKey()[4] == 'p' && NameKey()[4] == 'n';
     assert RefKey()[4] == 'r' && RefKey()[5] == 'e' && MsKey()[4] == 'm' && BreaksKey()[4] == 'b' && SessionKey()[4] == 's';
     assert |MarkKey()| == 8 && MirrorKey()[0] == 'm' && Mirror.Format.FormatKey()[0] == 'f' && TimedKey()[0] == 't';
-    assert WorkedKey()[4] == 'w';
+    assert WorkedKey()[4] == 'w' && LimitKey()[4] == 'l' && OverrunKey()[4] == 'o' && OverrunKey()[5] == 'v' && OpenKey()[5] == 'p';
   }
 
   lemma NoKey(x: Item, k: string)
@@ -1383,33 +1502,49 @@ module Timer {
     ensures Value(Item1(x, c), k) == Value(x, k)
   { TimerKeys(); }
 
+  lemma TitledPlain(id: nat, depth: nat, text: string, mark: string, k: string)
+    requires k != MarkKey()
+    ensures Value(Titled(id, depth, text, mark), k) != "yes"
+  { NoKey(Titled(id, depth, text, mark), k); }
+
+  lemma HomeSame(d: Doc, id: nat, k: string)
+    requires Valid(d) && TimerKey(k)
+    ensures Same(d.items, Change1(d, MakeHome(id)).items, k)
+  {
+    assert k != MarkKey() by { TimerKeys(); }
+    hide Ensure, Titled, Runs, Value, TimerKey;
+    var a, b, c := "Time tracking", "Sessions", "Time entries";
+    var d1 := Ensure(d, id, 0, Titled(id, 0, a, HomeMark()), None);
+    var d2 := Ensure(d1, id + 1, 1, Titled(id + 1, 1, b, SessionsMark()), Some(HomeMark()));
+    var d3 := Ensure(d2, id + 2, 1, Titled(id + 2, 1, c, EntriesMark()), Some(HomeMark()));
+    assert Same(d.items, d1.items, k) by { TitledPlain(id, 0, a, HomeMark(), k); EnsureSame(d, id, 0, Titled(id, 0, a, HomeMark()), None, k); }
+    assert Same(d1.items, d2.items, k) by { TitledPlain(id + 1, 1, b, SessionsMark(), k); EnsureSame(d1, id + 1, 1, Titled(id + 1, 1, b, SessionsMark()), Some(HomeMark()), k); }
+    assert Same(d2.items, d3.items, k) by { TitledPlain(id + 2, 1, c, EntriesMark(), k); EnsureSame(d2, id + 2, 1, Titled(id + 2, 1, c, EntriesMark()), Some(HomeMark()), k); }
+    assert Change1(d, MakeHome(id)) == d3;
+  }
+
+  lemma AppendSame(d: Doc, mark: string, x: Item, k: string)
+    requires Valid(d) && Value(x, k) != "yes"
+    ensures Same(d.items, Change1(d, Append(mark, x)).items, k)
+  {
+    match RowWith(d.items, MarkKey(), mark, 0) {
+      case None =>
+      case Some(i) => if CleanCheck(x) { InsertSame(d, End(d.items, i), x.(depth := d.items[i].depth + 1), k); }
+    }
+  }
+
   lemma ChangeSame(d: Doc, c: Change, k: string)
     requires Valid(d) && TimerKey(k) && Quiet(c, k)
     ensures Same(d.items, Change1(d, c).items, k)
   {
-    TimerKeys();
     match c
-    case MakeHome(id) =>
-      var x1 := Titled(id, 0, "Time tracking", HomeMark());
-      NoKey(x1, k);
-      var d1 := Ensure(d, id, 0, x1, None);
-      EnsureSame(d, id, 0, x1, None, k);
-      var x2 := Titled(id + 1, 1, "Sessions", SessionsMark());
-      NoKey(x2, k);
-      var d2 := Ensure(d1, id + 1, 1, x2, Some(HomeMark()));
-      EnsureSame(d1, id + 1, 1, x2, Some(HomeMark()), k);
-      var x3 := Titled(id + 2, 1, "Time entries", EntriesMark());
-      NoKey(x3, k);
-      EnsureSame(d2, id + 2, 1, x3, Some(HomeMark()), k);
-    case Append(mark, x) =>
-      match RowWith(d.items, MarkKey(), mark, 0) {
-        case None =>
-        case Some(i) => if CleanCheck(x) { InsertSame(d, End(d.items, i), x.(depth := d.items[i].depth + 1), k); }
-      }
+    case MakeHome(id) => HomeSame(d, id, k);
+    case Append(mark, x) => AppendSame(d, mark, x, k);
     case Halt(j) =>
       var s, r := d.items, Change1(d, c).items;
       assert forall i :: 0 <= i < |s| ==> Value(r[i], k) == Value(s[i], k);
     case _ =>
+      hide Item1, Quiet, TimerKey;
       var s, r := d.items, Change1(d, c).items;
       forall i | 0 <= i < |s| ensures Value(r[i], k) == Value(s[i], k) { ItemSame(s[i], c, k); }
   }
@@ -1795,7 +1930,8 @@ module Timer {
     id: nat, active: bool, pinned: bool, step: bool, single: bool, open: bool,
     ms: nat, breaks: nat, estimate: nat, session: string,
     leaf: bool, allotted: nat, under: nat,     // `under` is the time of the items under it
-    untimed: bool)                             // only there to be read
+    untimed: bool,                             // only there to be read
+    overrun: bool)
 
   // References and current names of all sessions.
   function SessionNames(s: seq<Item>, i: nat): seq<(string, string)>
@@ -1824,7 +1960,7 @@ module Timer {
             Total(s, MsKey(), i) + extra, Total(s, BreaksKey(), i),
             if step then 0 else Estimate(s, i),
             if step then "" else NameIn(names, Mention(s, list + 1, i)),
-            !step && Leaf(s, i), Allotted(s[i]), Sum(s, MsKey(), i + 1, End(s, i)), IsUntimed(s, list + 1, i))
+            !step && Leaf(s, i), Allotted(s[i]), Sum(s, MsKey(), i + 1, End(s, i)), IsUntimed(s, list + 1, i), Flag(s[i], OverrunKey()))
   }
 
   function ReceivingRow(s: seq<Item>): (r: Option<nat>)
@@ -1872,6 +2008,7 @@ module Timer {
     timing: Option<Item>,        // the timed list whose tasks receive time
     task: Option<Item>,          // the task that receives time, or would
     taskMs: nat,
+    over: Option<nat>,           // for how long the task has been overtime
     canStart: bool,              // whether the page's list has a task to start
     length: nat,                 // the length for new sessions
     allotted: nat,               // the minutes for that task
@@ -1920,6 +2057,7 @@ module Timer {
       match timing case None => None case Some(l) => Some(s[l]),
       task,
       match task case None => 0 case Some(x) => Amount(x, MsKey()) + (if Receiving(s) == Some(x.id) then TaskElapsed(s, now) else 0),
+      Over(s, now),
       match list case None => false case Some(l) => ActiveIn(v, l).Some?,
       SessionLength(s),
       match task case None => MinutesPerTask() case Some(x) => Allotted(x),

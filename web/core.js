@@ -144,6 +144,8 @@ export const timing = {
   /** Time goes to a task of a list, or to the next one, until `rest`. */
   work: (list, task = null) => T.create_Work(ident(list), task === null ? Base.Option.create_None() : Base.Option.create_Some(ident(task))),
   rest: () => T.create_Rest(),
+  /** More minutes for a task that is overtime. */
+  more: minutes => T.create_More(num(minutes)),
   interrupt: () => T.create_Break(),
   uninterrupt: () => T.create_Unbreak(),
   /** Time passes. A session and the time on a task end if the page was not open for longer than `gap`. */
@@ -300,7 +302,7 @@ const taskRow = r => ({
   id: r.dtor_id.toNumber(), active: r.dtor_active, pinned: r.dtor_pinned, step: r.dtor_step, single: r.dtor_single,
   open: r.dtor_open, ms: r.dtor_ms.toNumber(), breaks: r.dtor_breaks.toNumber(), estimate: r.dtor_estimate.toNumber(),
   session: fromDafny(r.dtor_session), leaf: r.dtor_leaf, allotted: r.dtor_allotted.toNumber(), under: r.dtor_under.toNumber(),
-  untimed: r.dtor_untimed,
+  untimed: r.dtor_untimed, overrun: r.dtor_overrun,
 })
 const session = x => ({
   id: x.dtor_id.toNumber(), name: fromDafny(x.dtor_name), start: x.dtor_start.toNumber(),
@@ -320,7 +322,7 @@ export function panel(state, wall, now = Date.now()) {
     project: itemOrNull(p.dtor_project), list: itemOrNull(p.dtor_list),
     tracking: span && { name: fromDafny(span.dtor_name), start: span.dtor_start.toNumber(), seconds: span.dtor_end.minus(span.dtor_start).toNumber() },
     here: p.dtor_here, session: s && session(s), timing: itemOrNull(p.dtor_timing),
-    task: itemOrNull(p.dtor_task), taskMs: p.dtor_taskMs.toNumber(), canStart: p.dtor_canStart,
+    task: itemOrNull(p.dtor_task), taskMs: p.dtor_taskMs.toNumber(), over: option(p.dtor_over)?.toNumber() ?? null, canStart: p.dtor_canStart,
     length: p.dtor_length.toNumber(), leaves: p.dtor_leaves.toNumber(), minutes: p.dtor_minutes.toNumber(), allotted: p.dtor_allotted.toNumber(), allDone: p.dtor_allDone,
   }
 }
@@ -348,6 +350,7 @@ const hasKey = (state, id, key) => {
 }
 export const isTimed = (state, id) => hasKey(state, id, 'timed')
 export const isStarred = (state, id) => hasKey(state, id, 'own-star')
+export const isOverrun = (state, id) => hasKey(state, id, 'own-overrun')
 /** The starred items and searches. */
 export const stars = state => {
   const items = state.dtor_doc.dtor_items

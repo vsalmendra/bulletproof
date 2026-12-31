@@ -33,6 +33,8 @@ export function makePane(page) {
   let shape = '' // what the pane was built for
   let live = {} // the parts that change every second
   let beeps = null
+  let overs = null
+  let asked = false // whether the pane asks for more time
 
   // ----- Sound -----
 
@@ -59,6 +61,7 @@ export function makePane(page) {
   const interrupt = () => go(timing.interrupt())
   const work = (task = null) => go(timing.work(p.list.id, task))
   const rest = () => go(timing.rest())
+  const more = n => go(timing.more(n))
 
   // A button that acts on the second click.
   const twice = (face, sure, act, className = '') => {
@@ -144,6 +147,10 @@ export function makePane(page) {
       k.append(el('div', { className: 'gauge' }, live.mark, el('span', { textContent: 'normal' }), el('span', { textContent: 'max' })),
         el('div', { className: 'buttons' }, button({ sign: 'stop', label: 'Stop task' }, rest, 'main'),
           p.list && p.timing.id !== p.list.id && button({ sign: 'start', label: 'Start here' }, () => work(), '', !p.canStart)))
+      if (p.over !== null) {
+        k.append(el('div', { className: 'over' }, live.over = el('p'),
+          el('div', { className: 'buttons' }, ...[5, 10].map(n => button(`${n} more minutes`, () => more(n))))))
+      }
     } else if (p.list) {
       k.append(live.taskName = el('div', { className: 'taskname' }),
         el('div', { className: 'buttons' }, button({ sign: 'start', label: 'Start task' }, () => work(), 'main', !p.canStart)))
@@ -232,6 +239,8 @@ export function makePane(page) {
   /** Shows the current time everywhere. */
   function tick() {
     p = core.panel(page.state, page.wall())
+    const over = !!p.timing && p.over !== null
+    if (over !== asked) { asked = over; if (prefs.open && live.report) build() }
     put(live.trackTime, core.face(p.tracking?.seconds * 1000 || 0))
     if (p.tracking) {
       const { start } = p.tracking, day = core.dayText(start)
@@ -261,6 +270,14 @@ export function makePane(page) {
       if (page.owner && beeps !== null && beeps.id === p.session.id && n > beeps.n) for (const i of [0, 1, 2]) beep(880, i * 0.28, 0.2, 0.25)
       beeps = { id: p.session.id, n }
     } else beeps = null
+    if (over) {
+      // Beeps when the time of a task is over, and every 5 minutes until there is an answer.
+      const n = core.beeps(0, p.over), id = p.task?.id
+      if (page.owner && overs !== null && n > (overs.id === id ? overs.n : 0)) for (const i of [0, 1]) beep(660, i * 0.35, 0.28, 0.25)
+      overs = { id, n }
+    } else overs = { id: p.task?.id, n: 0 }
+    put(live.over, `The time for this task is over. Without an answer, it stops in ${core.face(Math.max(0, 600000 - (p.over ?? 0)))}.`)
+    page.askMore(over ? p.task : null, more, rest)
     if (p.session) document.title = `${core.face(p.session.planned - p.session.spent, prefs.minutes)} ${title}`
     else document.title = title
     for (const r of core.liveRows(page.state)) decorate(r)
@@ -293,7 +310,9 @@ export function makePane(page) {
     put(pin, on ? '■' : '▶')
     const held = on ? 'Stop the time on this task' : 'Start the time on this task'
     if (pin.title !== held) { pin.title = held; pin.ariaLabel = held }
-    put(chip, r.session ? `⏱ ${r.session}` : '')
+    put(chip, r.overrun ? 'overrun' : r.session ? `⏱ ${r.session}` : '')
+    chip.classList.toggle('overrun', r.overrun)
+    chip.title = r.overrun ? 'The time of this task was stopped, because it was over and nobody answered' : ''
     put(breaks, r.breaks ? `⚡${r.breaks}` : '')
     put(guess, r.open && r.estimate ? `~${core.units(r.estimate * 60000)}` : '')
     put(time, r.ms >= 1000 || r.active ? core.face(r.ms) : '')

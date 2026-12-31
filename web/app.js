@@ -1654,6 +1654,13 @@ const around = {
   opened() { calendar.set(false) },
   get calendarOpen() { return calendar.open },
   get reading() { return reading },
+  /** Asks for more time for a task, also while the pane is closed. */
+  askMore(task, more, stop) {
+    if (!task) return clearNotice('more')
+    clearNotice('overrun')
+    notice('more', `The time for “${task.name.trim() || 'Untitled'}” is over. Do you need more?`,
+      [['5 more minutes', () => more(5)], ['10 more minutes', () => more(10)], ['Stop', stop]])
+  },
 }
 const calendar = makeCalendar(around)
 const pane = makePane(around)
@@ -1751,6 +1758,12 @@ function pass(gap) {
   if (next === state) return
   state = next
   store.changed()
+  const { timing, task } = pane.now()
+  if (timing && task && core.isOverrun(state, task.id)) {
+    draw()
+    notice('overrun', `The time on “${task.name.trim() || 'Untitled'}” was stopped, because it was over and nobody answered.`,
+      [['Start again', () => run(core.timing.work(timing.id, task.id), { focus: false })], ['Close', () => {}]])
+  }
   if (seen === null || now - seen <= gap) return
   draw()
   if (now - seen > AWAY && core.panel(state, wall(now)).tracking) wasAway(seen)
