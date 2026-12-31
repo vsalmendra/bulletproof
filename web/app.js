@@ -16,6 +16,7 @@ import { makeFormatBar } from './format.js'
 import { makeSuggestions } from './suggest.js'
 import { choose } from './choose.js'
 import { releases } from './releases.js'
+import { atSide, beSide, makeSide, roomy } from './side.js'
 import { drawCode } from './code.js'
 import { dropOnBoard, fill, fillBoard } from './board.js'
 import { makeReminders } from './remind.js'
@@ -606,6 +607,7 @@ const slash = [
   ['Move to…', '', () => moveDialog()],
   ['Star', 'favourite', () => actions.star()],
   ['Zoom in', 'open', () => actions.zoomIn()],
+  ...atSide ? [] : [['Open at the side', 'split pane second', () => openSide(shown.cursor.id)]],
   ['Duplicate', 'copy', () => actions.duplicate()],
   ['Copy as mirror', '', () => actions.copyMirror()],
   ['Mirror of an item', 'insert', () => insert('((')],
@@ -970,10 +972,28 @@ function follow(address) {
 function followHash() {
   const address = location.href
   if (!core.refIn(address)) return false
-  history.replaceState(spot(core.zoomOf(state)), '', location.pathname)
+  history.replaceState(spot(core.zoomOf(state)), '', location.pathname + location.search)
   return follow(address)
 }
 addEventListener('hashchange', followHash)
+
+// ----- Side by side -----
+
+const side = makeSide()
+/** Shows an item next to this page, or closes what is there. */
+async function openSide(id) {
+  if (id === null) return side.open()
+  // The page at the side finds it by its reference.
+  state = core.step(state, core.timing.giveRefs(id, id))
+  const ref = core.refOf(state, id)
+  store.changed()
+  await store.flush()
+  side.open(ref)
+}
+if (atSide) beSide({
+  async show(ref) { await store.pull(); if (ref) follow(core.linkTo(app, ref)) },
+  reading(on) { if (on !== reading) setReading(on) },
+})
 
 /** A row for an item in a list outside the outline. It goes to the item, among
     the items around it. */
@@ -1315,6 +1335,7 @@ function rowMenu(id, anchor) {
     { label: x.done ? 'Uncomplete' : 'Complete', keys: keys('Ctrl+Enter', '⌘↩'), act: () => run(cmd.toggleDone(...t)) },
     { label: x.note.length ? 'Edit note' : 'Add note', keys: keys('Shift+Enter', '⇧↩'), act: () => run(cmd.setCursor({ id, field: 'note', pos: 1e9 })) },
     { label: 'Zoom in', keys: keys('Alt+.', '⌘.'), act: () => zoom(id) },
+    ...roomy() ? [{ label: 'Open at the side', act: () => openSide(id) }] : [],
     { label: core.isStarred(state, id) ? 'Take the star off' : 'Star', act: () => run(core.timing.toggleStar(id), { focus: false }) },
     '-',
     ...(core.isTimed(state, id) || !shown.timed
@@ -1351,6 +1372,7 @@ $('more').onclick = () => {
     { label: 'Clear all data…', act: startClear },
     '-',
     ...on ? [{ label: 'Go to…', keys: keys('Ctrl+J', '⌘J'), act: jumpDialog }, { label: 'Read only', checked: reading, act: () => setReading(!reading) },
+    ...roomy() ? [{ label: 'Side by side', checked: side.shown, act: () => side.shown ? side.close() : openSide(null) }] : [],
     ...shown.title && !reading ? [{ label: shown.board ? 'Show as a list' : 'Show as a board', act: () => toggleBoard(shown.title.id) }] : [],
     { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone }] : [],
     ...on && !reading ? [{ label: 'Undo', keys: keys('Ctrl+Z', '⌘Z'), act: actions.undo },
@@ -1496,6 +1518,7 @@ let tried = 0, trying = false, blocked = false
     of Google, which closes by itself, so it only works where the browser allows
     pop-ups. If it does not work, the reminder shows. */
 async function reconnect() {
+  if (atSide) return
   const { on, state, account, at } = drive.status
   if (!on || state !== 'sign-in' || !account || !at || document.hidden || !navigator.onLine || trying || Date.now() - tried < RETRY) return
   trying = true
@@ -1793,6 +1816,7 @@ async function confirmTrash() {
 }
 async function clearHere() {
   clearing = true
+  side.close()
   await clearBrowser()
   location.replace(location.pathname)
 }
@@ -1800,7 +1824,7 @@ async function clearHere() {
 // ----- Reminders -----
 
 function offerBackup() {
-  if (gated || drive.recent || !store.backupDue()) return clearNotice('backup')
+  if (atSide || gated || drive.recent || !store.backupDue()) return clearNotice('backup')
   const { at } = drive.status
   notice('backup', `${at ? `This outline was last saved to Google Drive on ${new Date(at).toLocaleDateString()}` : 'This outline is not saved on Google Drive yet'}. Newer changes are only in this browser.`,
   [['Download backup', download], ['Later', () => { store.decline(); offerBackup() }]])
@@ -2045,7 +2069,7 @@ const asKey = s => s === null ? null : s.includes('.') ? s : Number(s)
 
 watchForUpdates({
   // A session can beep only after a click on the page, so it is not interrupted.
-  ready: () => !$('dialog').open && $('menu').hidden && !suggest.open && !composing && !press && !pane.now().session
+  ready: () => !side.used && !$('dialog').open && $('menu').hidden && !suggest.open && !composing && !press && !pane.now().session
     && !notices.has('away') && document.activeElement !== $('search') && !document.activeElement?.closest?.('.pane'),
   async place() {
     syncCursor()
@@ -2089,7 +2113,8 @@ if (store.damaged !== null) {
     [['Download it', () => saveFile('bulletproof-damaged.txt', store.damaged)], ['Close', () => {}]])
 }
 offerBackup()
-if (!before) startWriting()
+if (!before && !atSide) startWriting()
+if (!atSide) side.back()
 
 trying = true // no reminder before it was tried
 showDriveState()

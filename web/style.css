@@ -536,3 +536,19 @@ body.reading .addcard, body.reading .addcolumn { display: none; }
   .column { width: min(300px, 82vw); }
 }
 @media print { .onboard #outline { flex-wrap: wrap; overflow: visible; } .addcard, .addcolumn { display: none; } }
+
+/* Side by side */
+#side { display: none; border: 0; }
+@media (min-width: 901px) {
+  body.beside { --panes: 0px; --half: calc((100vw - var(--panes)) / 2); padding-right: calc(var(--half) + var(--panes)); }
+  body.beside.withpane { --panes: 340px; }
+  body.beside #bar { margin-right: calc(-1 * (var(--half) + var(--panes))); }
+  body.beside #page { margin-right: auto; }
+  body.beside.withpane #page, body.beside.withpane #notices { margin-right: auto; }
+  body.beside:not(.gated, .locked) #side { display: block; position: fixed; z-index: 2; top: 48px; bottom: 0; right: var(--panes); width: var(--half); height: calc(100vh - 48px); border-left: 1px solid var(--line); background: var(--paper); }
+}
+#unside { height: 32px; border-radius: 7px; padding: 0 9px; color: var(--soft); }
+#unside:hover { background: var(--wash); color: var(--ink); }
+body.atside #bar > :is(#days, #clock, #drive, #more, #reading, #jump), body.atside #crumbs :is(.version, .which), body.atside .pane, body.atside #shade, body.atside #page footer { display: none !important; }
+body.atside #crumbs .home::after { content: none; }
+@media print { #side { display: none !important; } }

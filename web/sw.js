@@ -47,7 +47,8 @@ addEventListener('activate', e => e.waitUntil(clients.claim()))
 // A click on a reminder shows its item in the page that is open.
 addEventListener('notificationclick', e => {
   e.notification.close()
-  e.waitUntil(clients.matchAll({ type: 'window' }).then(async all => {
+  e.waitUntil(clients.matchAll({ type: 'window' }).then(async found => {
+    const all = found.filter(c => c.frameType !== 'nested')
     const page = all.find(c => c.visibilityState === 'visible') ?? all[0]
     if (!page) return clients.openWindow('./')
     page.postMessage({ reminder: e.notification.tag })
