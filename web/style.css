@@ -337,7 +337,11 @@ body.timed #page { padding-left: 62px; }
 .row[data-step] .text { font-size: 14px; color: var(--soft); }
 .row.done[data-step] .text { color: var(--faint); }
 .task { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-height: var(--lh); padding: 0 6px 0 10px; font-size: 13px; line-height: 20px; color: var(--soft); white-space: nowrap; }
+.pane .over { margin-top: 10px; padding: 8px 12px 10px; border-radius: 7px; background: var(--warn); }
+.pane .over p { margin: 0; }
+.pane .over .buttons button { background: var(--paper); }
 .task .chip:not(:empty) { max-width: 170px; overflow: hidden; text-overflow: ellipsis; padding: 0 8px; border-radius: 10px; background: var(--wash); font-size: 12px; }
+.task .chip.overrun:not(:empty) { background: #b3372b; color: #fff; }
 .task .guess { color: var(--faint); }
 .task .time { color: hsl(var(--hue) 80% 32%); font-weight: 600; }
 .row.done .task { opacity: .55; }

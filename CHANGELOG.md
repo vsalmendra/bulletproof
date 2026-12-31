@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.11.0 (2026-12-31)
+
+- A timed task that takes too long now beeps and offers more minutes. Without an answer, its timer stops after 10 minutes and the task is labelled "overrun".
+- Your data stays as it is.
+
 ## 0.10.0 (2026-12-31)
 
 - Items can be headings, to-dos with a box to tick, numbered items, quotes, code blocks and dividers. Type / and the name, or choose "Turn into…" in the menu of an item.
