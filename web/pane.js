@@ -2,7 +2,18 @@
 // The numbers come from the Dafny code.
 import * as core from './core.js'
 import { command as cmd, timing } from './core.js'
-import { $, el } from './dom.js'
+import { $, el, svg } from './dom.js'
+
+// Those that are solid are filled.
+const icons = {
+  start: 'M7 4.8v10.4l8-5.2z', stop: 'M6 6h8v8H6z', end: 'M5 17V3.5h9.5L12.5 7l2 3.5H5', interruption: 'M11 2.5 4.5 11.5H9L8.5 17.5l7-9.5H11z',
+  less: 'M5.5 10h9', reset: 'M4.5 4v4h4M4.9 8a6 6 0 1 1-.6 4', off: 'M3.5 5.5h13M3.5 10h7M3.5 14.5h7M13 11.5l4 4M17 11.5l-4 4',
+}
+function icon(name) {
+  const s = svg(icons[name])
+  if (name === 'start' || name === 'stop') s.classList.add('solid')
+  return s
+}
 
 const PREFS = 'bulletproof.pane'
 const periods = [['Today', 'Today'], ['Yesterday', 'Yesterday'], ['This week', 'ThisWeek'], ['Last week', 'LastWeek'],
@@ -50,21 +61,32 @@ export function makePane(page) {
   const rest = () => go(timing.rest())
 
   // A button that acts on the second click.
-  const twice = (label, sure, act, className = '') => {
+  const twice = (face, sure, act, className = '') => {
     let armed = 0
-    const b = el('button', { type: 'button', textContent: label, className })
+    const b = button(face, null, className)
     b.onclick = () => {
       if (armed) { clearTimeout(armed); act() }
       else {
-        b.textContent = sure
+        b.replaceChildren(sure)
+        b.ariaLabel = null
         b.classList.add('sure')
-        armed = setTimeout(() => { armed = 0; b.textContent = label; b.classList.remove('sure') }, 3000)
+        armed = setTimeout(() => { armed = 0; fill(b, face); b.classList.remove('sure') }, 3000)
       }
     }
     return b
   }
-  const button = (label, act, className = '', disabled = false) =>
-    el('button', { type: 'button', textContent: label, onclick: act, className, disabled })
+  // A button has a text, an icon and a text, or only an icon and then a name,
+  // and maybe a short text such as a number.
+  const fill = (b, face) => {
+    const { label, sign, name, text } = typeof face === 'string' ? { label: face } : face
+    b.replaceChildren(...[sign && icon(sign), label ?? text].filter(Boolean))
+    if (name) { b.title = name; b.ariaLabel = name }
+  }
+  const button = (face, act, className = '', disabled = false) => {
+    const b = el('button', { type: 'button', onclick: act, className, disabled })
+    fill(b, face)
+    return b
+  }
 
   // ----- The pane -----
 
@@ -78,7 +100,7 @@ export function makePane(page) {
     const track_ = el('section', { className: 'track' }, el('h2', { textContent: 'Time tracking' }))
     if (t) {
       live.trackTime = el('strong', { className: 'elapsed' })
-      const stop = button(p.session || p.timing ? 'Stop all' : 'Stop', pause, 'main')
+      const stop = button({ sign: 'stop', label: p.session || p.timing ? 'Stop all' : 'Stop' }, pause, 'main')
       if (p.session || p.timing) stop.title = 'Also stops the timers below'
       track_.append(
         el('div', { className: 'line' }, el('span', { className: 'dot' }), el('span', { className: 'name', textContent: t.name }), live.trackTime),
@@ -87,7 +109,7 @@ export function makePane(page) {
           p.project && !p.here && button(`Switch to ${name(p.project)}`, () => track(p.project.id))))
     } else if (p.project) {
       track_.append(el('div', { className: 'line' }, el('span', { className: 'name', textContent: name(p.project) })),
-        el('div', { className: 'buttons' }, button('Track time', () => track(p.project.id), 'main')))
+        el('div', { className: 'buttons' }, button({ sign: 'start', label: 'Track time' }, () => track(p.project.id), 'main')))
     } else track_.append(el('p', { className: 'hint', textContent: 'Zoom into an item to track time on it. The item at the top level is the project.' }))
     parts.push(track_)
 
@@ -98,14 +120,13 @@ export function makePane(page) {
       const nameBox = el('input', { className: 'title', value: p.session.name, ariaLabel: 'Session name' })
       nameBox.onchange = () => go(cmd.setText(p.session.id, nameBox.value, 0, false))
       nameBox.onkeydown = e => { if (e.key === 'Enter') nameBox.blur() }
-      const end = twice('End session', 'End it?', () => go(timing.finish(page.wall())))
+      const end = twice({ sign: 'end', label: 'End session' }, 'End it?', () => go(timing.finish(page.wall())))
       if (p.timing) end.title = 'Also stops the task'
       s.append(live.left, nameBox,
         el('div', { className: 'buttons' }, end,
-          button(`Interruption${p.session.breaks ? ` (${p.session.breaks})` : ''}`, interrupt),
-          button('−', () => go(timing.uninterrupt()), 'small', !p.session.breaks)))
-      s.querySelector('.small').ariaLabel = 'Take back the last interruption'
-    } else s.append(el('div', { className: 'buttons' }, button('Start session', () => go(timing.begin(page.wall())), 'main')))
+          button({ sign: 'interruption', text: p.session.breaks || '', name: `Interruption${p.session.breaks ? ` (${p.session.breaks})` : ''}` }, interrupt, 'small'),
+          button({ sign: 'less', name: 'Take back the last interruption' }, () => go(timing.uninterrupt()), 'small', !p.session.breaks)))
+    } else s.append(el('div', { className: 'buttons' }, button({ sign: 'start', label: 'Start session' }, () => go(timing.begin(page.wall())), 'main')))
     const length = el('input', { type: 'number', min: 1, max: 600, value: p.length, ariaLabel: 'Session length in minutes' })
     length.onchange = () => go(timing.setLength(Math.min(600, Math.max(1, Math.round(length.valueAsNumber) || 60))))
     s.append(el('div', { className: 'options' },
@@ -121,17 +142,17 @@ export function makePane(page) {
       k.append(live.task, live.taskName = el('div', { className: 'taskname' }))
       if (p.timing.id !== p.list?.id) k.append(button(name(p.timing), () => page.zoom(p.timing.id), 'link'))
       k.append(el('div', { className: 'gauge' }, live.mark, el('span', { textContent: 'normal' }), el('span', { textContent: 'max' })),
-        el('div', { className: 'buttons' }, button('Stop task', rest, 'main'),
-          p.list && p.timing.id !== p.list.id && button('Start here', () => work(), '', !p.canStart)))
+        el('div', { className: 'buttons' }, button({ sign: 'stop', label: 'Stop task' }, rest, 'main'),
+          p.list && p.timing.id !== p.list.id && button({ sign: 'start', label: 'Start here' }, () => work(), '', !p.canStart)))
     } else if (p.list) {
       k.append(live.taskName = el('div', { className: 'taskname' }),
-        el('div', { className: 'buttons' }, button('Start task', () => work(), 'main', !p.canStart)))
+        el('div', { className: 'buttons' }, button({ sign: 'start', label: 'Start task' }, () => work(), 'main', !p.canStart)))
     }
     if (p.list) {
       live.estimate = el('p', { className: 'estimate' })
-      k.append(live.estimate, el('div', { className: 'options' },
-        p.timing?.id !== p.list.id && button('Stop using as timed tasks', () => go(timing.toggleTimed(p.list.id)), 'link'),
-        twice('Reset times', 'Reset all times?', () => go(timing.resetTimes(p.list.id)), 'link')))
+      k.append(live.estimate)
+      k.querySelector('.buttons').append(twice({ sign: 'reset', name: 'Reset times' }, 'Reset all times?', () => go(timing.resetTimes(p.list.id)), 'small'))
+      if (p.timing?.id !== p.list.id) k.querySelector('.buttons').append(button({ sign: 'off', name: 'Stop using as timed tasks' }, () => go(timing.toggleTimed(p.list.id)), 'small'))
     } else if (p.project) {
       k.append(el('div', { className: 'options' }, button('Use this page as timed tasks', () => go(timing.toggleTimed(page.shown.title.id)), 'link')))
     } else if (!p.timing) k.append(el('p', { className: 'hint', textContent: 'Zoom into an item to use what is under it as timed tasks.' }))

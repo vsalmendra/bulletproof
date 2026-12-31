@@ -2,6 +2,12 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.7.0 (2026-12-31)
+
+- The name of the app next to its logo, and a "beta" label: the app is still changing, so keep backups.
+- Clearer buttons with icons, in the bar and for time tracking. Rest the mouse on one to see its name.
+- Nothing changes for your outlines.
+
 ## 0.6.0 (2026-12-31)
 
 - A yellow banner reminds you when Google Drive is disconnected, so that you do not forget to reconnect.

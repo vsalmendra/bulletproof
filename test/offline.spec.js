@@ -120,7 +120,7 @@ test('the version and its release notes are those of the app that is running', a
   await expect(version).toHaveText(first)
   site.down = false
   await page.goto(site.url)
-  await expect(version).toHaveText('9.8.7')
+  await expect(version).toHaveText('9.8.7beta')
   site.down = true
   await page.goto(site.url)
   await version.click()

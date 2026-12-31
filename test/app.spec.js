@@ -102,7 +102,7 @@ test('collapsing, zooming and going back', async ({ page }) => {
   await row(page, 'b').locator('.handle').click()
   await expectRows(page, ['c'])
   await expect(page.locator('#title .text')).toHaveText('b')
-  await expect(page.locator('#crumbs')).toHaveText(/^Home[\d.]+My outline›a›$/)
+  await expect(page.locator('#crumbs')).toHaveText(/^[\d.]+betaMy outline›a›$/)
   await page.locator('#title .text').click()
   await page.keyboard.press('Enter')
   await page.keyboard.type('new')

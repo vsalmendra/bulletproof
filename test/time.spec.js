@@ -332,3 +332,14 @@ test('each timer runs without the others', async ({ page }) => {
   await expect(button(page, 'Start task')).toBeVisible()
   await expect(button(page, 'Track time')).toBeVisible()
 })
+
+test('every button of the pane and the bar has a name', async ({ page }) => {
+  await session(page)
+  const nameless = () => page.evaluate(() => [...document.querySelectorAll('#pane button, #bar button')].filter(b => b.checkVisibility() && !(b.ariaLabel || b.textContent.trim())).length)
+  expect(await nameless()).toBe(0)
+  await button(page, 'End session').click()
+  await expect(button(page, 'End it?')).toBeVisible()
+  await page.getByRole('button', { name: 'Hide completed items' }).click()
+  await page.getByRole('button', { name: 'Show completed items' }).click()
+  expect(await nameless()).toBe(0)
+})

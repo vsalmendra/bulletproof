@@ -12,7 +12,7 @@ test('the menu leads to the privacy policy, and that to the page about the app',
   await expect(policy.getByText('you can lose data')).toBeVisible()
   await policy.goBack()
   await policy.getByRole('link', { name: 'Bulletproof', exact: true }).click()
-  await expect(policy.getByRole('heading', { level: 1 })).toHaveText('Bulletproof')
+  await expect(policy.getByRole('heading', { level: 1 })).toHaveAccessibleName('Bulletproof')
   await expect(policy.getByRole('link', { name: 'Privacy policy' })).toHaveAttribute('href', 'privacy.html')
   await policy.getByRole('link', { name: 'Open Bulletproof' }).click()
   await expect(policy.locator('#outline')).toBeVisible()
