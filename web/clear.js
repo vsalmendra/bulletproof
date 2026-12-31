@@ -2,25 +2,34 @@
 import * as core from './core.js'
 import { makeDrive, tokens } from './google.js'
 import { outlines } from './outlines.js'
-import { findOutlines, readOutline, statusOf } from './sync.js'
+import { aboutOf, findOutlines, readOutline, statusOf } from './sync.js'
+import { keys, makeVault, sealBackup } from './vault.js'
 
 /** The outlines as files, with what Google Drive has if there is an approval.
-    `here` is the state of the open one. `missing` are the outlines that were
-    never read from Google Drive, and cannot be read now. */
-export async function collect(here) {
+    `here` is the state of the open one. With `sealed`, the outlines that are
+    encrypted are encrypted files. `missing` are the outlines that were never
+    read from Google Drive, and cannot be read now, and `locked` those that need
+    a password first. */
+export async function collect(here, sealed = false) {
   for (const a of accounts()) if (tokens.of(a)) await findOutlines(a).catch(e => { if (!e.kind) throw e })
-  const files = [], missing = [], used = new Set()
+  const files = [], missing = [], locked = [], used = new Set()
   for (const e of outlines.all) {
     const unread = e.folder && !e.make && !statusOf(e.id).at && core.isBlank(here())
     const state = e.id !== outlines.mine ? await readOutline(e.id) : unread ? null : here()
-    if (!state) { missing.push(e); continue }
+    const about = await aboutOf(e.id), key = about && await keys.find(about.id)
+    if (!state) { (about && !key ? locked : missing).push(e); continue }
     const plain = e.name.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').replace(/^\.+|[. ]+$/g, '') || 'Outline'
     let name = plain
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${plain} ${n}`
     used.add(name.toLowerCase())
-    files.push({ name: `${name}.opml`, text: core.save(state) })
+    files.push(sealed && about ? { name: `${name} (encrypted).json`, text: sealBackup(makeVault(about, key), core.save(state)) } : { name: `${name}.opml`, text: core.save(state) })
   }
-  return { files, missing }
+  return { files, missing, locked }
+}
+/** The outlines that are encrypted. */
+export async function encrypted() {
+  const all = await Promise.all(outlines.all.map(async e => await aboutOf(e.id) && e))
+  return all.filter(Boolean)
 }
 
 export const accounts = () => [...new Set(outlines.all.map(e => e.account).filter(Boolean))]

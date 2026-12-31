@@ -5,7 +5,7 @@ import { $, el } from './dom.js'
 import { outlines } from './outlines.js'
 import { canUsePasskeys, forget, makePasskey, usePasskey } from './passkey.js'
 import { aboutOf } from './sync.js'
-import { addPasskey, grade, keys, makeLock, makeVault, newCode, newVault, openLocks, openWithPasskey, passkeysOf, removePasskey, setPassword } from './vault.js'
+import { addPasskey, grade, keys, makeLock, makeVault, newCode, newVault, openBackup, openLocks, openWithPasskey, passkeysOf, removePasskey, setPassword } from './vault.js'
 
 /** Whether to offer encryption. It is not ready for everyone yet: an outline
     that is encrypted already always works. Opening the page once with
@@ -71,8 +71,8 @@ function form(about, done, label = 'Unlock') {
   return { f: both, input: button }
 }
 
-/** A form that asks for the password. */
-function passwordForm(about, done, label) {
+/** A form that asks for the password. `backup` is for one of a backup file. */
+function passwordForm(about, done, label, backup = false) {
   const input = secret('Password or recovery code', 'current-password'), wrong = problem()
   const button = el('button', { type: 'submit', className: 'main', textContent: label })
   const f = el('form', {}, field('Password or recovery code', input), wrong, el('div', { className: 'actions' }, button))
@@ -84,8 +84,8 @@ function passwordForm(about, done, label) {
     tell(wrong, '')
     try {
       const key = await openLocks(about, input.value)
-      if (key) { typed = true; return await done(key) }
-      tell(wrong, 'This is not the password or the recovery code of this outline.')
+      if (key) { typed ||= !backup; return await done(key) }
+      tell(wrong, backup ? 'This is not the password or the recovery code from when the backup was made.' : 'This is not the password or the recovery code of this outline.')
       input.select()
     } catch (e) {
       if (!e.kind) console.error(e)
@@ -201,7 +201,7 @@ export function makeLocking(page, drive) {
       askNew('Choose a new password', ['The recovery code and your passkeys stay the same.'], 'Change', password => busy('Changing the password…', () => drive.changeLocks(async locks => {
         const { id } = drive.about
         return setPassword(locks, await makeLock(id, keys.of(id), 'password', password))
-      })).then(() => ask('The password is changed', el('p', { textContent: 'Other devices take the old one until they reach Google Drive.' }), close), failed)))
+      })).then(() => ask('The password is changed', el('p', { textContent: 'Other devices take the old one until they reach Google Drive. Encrypted backups that you downloaded before still open with the old one.' }), close), failed)))
   }
 
   // ----- Passkeys -----
@@ -271,6 +271,14 @@ export function makeLocking(page, drive) {
       ...usable || passkeysOf(drive.about).length ? [{ label: 'Passkeys…', act: showPasskeys }] : [],
       { label: 'Turn off encryption…', act: turnOff },
     ] : offered() ? [{ label: 'Encrypt this outline…', act: turnOn }] : [],
+    /** Asks for the password of an encrypted backup. `done(text)` gets what is
+        in it. */
+    openBackup(file, name, done) {
+      if (file.version !== 1 || !Array.isArray(file.locks)) return ask('This file cannot be restored', el('p', { textContent: 'It was made by a newer version of the app, or it is damaged. Your outline has not changed.' }), close)
+      const { f, input } = passwordForm(file, key => { const text = openBackup(file, key); $('dialog').close(); done(text) }, 'Open', true)
+      ask('This backup is encrypted', el('div', {}, el('p', { textContent: `“${name}” opens with the password that its outline had when the backup was made, or with the recovery code.` }), f), [['Cancel']])
+      input.focus()
+    },
     /** After the password was typed, offers a passkey for the next time. */
     offer() {
       if (!typed || !usable || !drive.sealed) return

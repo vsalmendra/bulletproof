@@ -1,4 +1,5 @@
 // Encrypted outlines, with a Google Drive that only exists here.
+import { readFile } from 'node:fs/promises'
 import { test, expect, wait } from './page.js'
 import { makeDrive } from './drive.js'
 
@@ -292,6 +293,100 @@ test('changing the password, and turning encryption off', async ({ browser }) =>
   await saved(two)
   await saveNow(page)
   await shows(page, ['secret one', 'secret two?'])
+})
+
+// ----- Encrypted backups -----
+
+const fileOf = async (page, name) => {
+  const wait = page.waitForEvent('download')
+  await press(page, name)
+  const file = await wait
+  return { name: file.suggestedFilename(), text: await readFile(await file.path(), 'utf8') }
+}
+const restoreFrom = (page, text, name = 'backup.json') => page.locator('#file').setInputFiles({ name, mimeType: 'application/json', buffer: Buffer.from(text) })
+
+test('an encrypted backup opens with the password or the code of its day', async ({ browser }) => {
+  const page = await begin(browser), code = await encrypt(page)
+  await saved(page)
+  await menu(page, 'Download backup')
+  const file = await fileOf(page, 'Encrypted')
+  expect(file.name).toMatch(/^bulletproof-[\d-]+ \(encrypted\)\.json$/)
+  expect(file.text).not.toContain('secret')
+  await menu(page, 'Download backup')
+  expect((await fileOf(page, 'Readable')).text).toContain('secret one')
+
+  await menu(page, 'Change password…')
+  await page.getByLabel('Password or recovery code').fill(PASSWORD)
+  await press(page, 'Go on')
+  await page.getByLabel('New password').fill(NEXT)
+  await page.getByLabel('The same again').fill(NEXT)
+  await press(page, 'Change')
+  await expect(page.locator('dialog')).toContainText('still open with the old one', { timeout: 15000 })
+  await press(page, 'Close')
+  await type(page, 'secret two', ' and more')
+  const now = ['secret one', 'secret two and more']
+
+  // The new password is not the one of the file, and a changed file opens with none.
+  await restoreFrom(page, file.text)
+  await page.getByLabel('Password or recovery code').fill(NEXT)
+  await press(page, 'Open')
+  await expect(page.getByRole('alert')).toContainText('from when the backup was made')
+  await press(page, 'Cancel')
+  const { box, ...rest } = JSON.parse(file.text)
+  await restoreFrom(page, JSON.stringify({ ...rest, box: box.slice(0, 60) + (box[60] === 'A' ? 'B' : 'A') + box.slice(61) }))
+  await page.getByLabel('Password or recovery code').fill(PASSWORD)
+  await press(page, 'Open')
+  await expect(page.getByRole('alert')).toContainText('damaged')
+  await press(page, 'Cancel')
+  await shows(page, now)
+
+  await restoreFrom(page, file.text)
+  await page.getByLabel('Password or recovery code').fill(PASSWORD)
+  await press(page, 'Open')
+  await expect(page.locator('dialog')).not.toContainText('readable form')
+  await press(page, 'Restore')
+  await shows(page, ['secret one', 'secret two'])
+
+  // An outline without encryption, in another account.
+  drive = makeDrive()
+  const two = await device(browser, false)
+  await connect(two)
+  await restoreFrom(two, file.text)
+  await two.getByLabel('Password or recovery code').fill(code)
+  await press(two, 'Open')
+  await expect(two.locator('dialog')).toContainText('stored in readable form')
+  await press(two, 'Restore')
+  await shows(two, ['secret one', 'secret two'])
+})
+
+test('all outlines at once, encrypted', async ({ browser }) => {
+  const page = await begin(browser)
+  await encrypt(page)
+  await saved(page)
+  outlinesHere = 2
+  await page.evaluate(async () => {
+    const { newOutline } = await import('/sync.js'), { outlines } = await import('/outlines.js')
+    outlines.open(await newOutline('Plain', 'someone@example.com'))
+  })
+  await page.reload()
+  await page.locator('#outline .text').first().click()
+  await page.keyboard.type('open words')
+  await saved(page)
+  await menu(page, 'Download all outlines')
+  await expect(page.locator('dialog')).toContainText('“Plain” is not encrypted, and stays readable.')
+  const { name, text } = await fileOf(page, 'Encrypted')
+  expect(name).toMatch(/\.zip$/)
+  for (const s of ['My outline (encrypted).json', 'Plain.opml', 'open words']) expect(text).toContain(s)
+  expect(text).not.toContain('secret one')
+  // An outline that is locked cannot be in it, and the app says so.
+  const context = page.context()
+  await page.close()
+  const next = await context.newPage()
+  await next.goto('/')
+  await shows(next, ['open words'])
+  await menu(next, 'Download all outlines')
+  expect((await fileOf(next, 'Encrypted')).name).toBe('Plain.opml')
+  await expect(next.locator('#notices')).toContainText('“My outline” is locked, so the download is not complete.')
 })
 
 // ----- Passkeys, from the simulated device of Chrome -----

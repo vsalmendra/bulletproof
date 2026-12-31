@@ -122,6 +122,26 @@ export function makeVault(about, key) {
   }
 }
 
+// ----- Encrypted backups -----
+
+const BACKUP = 'bulletproof backup'
+/** An encrypted backup file. It opens with the password or the recovery code of
+    this moment. Passkeys stay out, because a file may be kept for longer. */
+export const sealBackup = ({ about: { id, locks }, seal }, opml) =>
+  JSON.stringify({ format: BACKUP, version: 1, id, locks: locks.filter(l => l.kind === 'password' || l.kind === 'code'), box: toBase64(seal(BACKUP, opml)) })
+/** What is in an encrypted backup file, or null if the text is something else. */
+export function findSealed(s) {
+  if (!/^\s*\{/.test(s)) return null
+  try {
+    const file = JSON.parse(s)
+    return file.format === BACKUP ? file : null
+  } catch { return null }
+}
+/** The readable backup in it. Throws if the file was changed. */
+export function openBackup({ id, box }, key) {
+  try { return makeVault({ id }, key).open(BACKUP, fromBase64(box)) } catch { throw Object.assign(new Error('The file is damaged.'), { kind: 'damaged' }) }
+}
+
 /** 0 for a password that is too weak to use, to 3 for a strong one. */
 export const grade = password => V.Grade(toDafny(password)).toNumber()
 /** What to do with a folder, by the names of the keys: 'Go', 'Unlock' or 'AskReadable'. */

@@ -5,11 +5,11 @@ import * as core from './core.js'
 import { command as cmd, fromDafny } from './core.js'
 import { store } from './store.js'
 import { findOutlines, makeSync, newOutline, statusOf, trashOutline } from './sync.js'
-import { accounts, clearBrowser, collect, foldersIn, trashAll, zip } from './clear.js'
+import { accounts, clearBrowser, collect, encrypted, foldersIn, trashAll, zip } from './clear.js'
 import { forget, outlines } from './outlines.js'
 import { getAccess, tokens } from './google.js'
 import { askKey, makeLocking } from './lock.js'
-import { keys as openKeys } from './vault.js'
+import { findSealed, keys as openKeys, makeVault, sealBackup } from './vault.js'
 import { makePane } from './pane.js'
 import { makeCalendar } from './calendar.js'
 import { makeFormatBar } from './format.js'
@@ -1215,7 +1215,7 @@ function showReleases() {
 // ----- Backup and restore -----
 
 function saveFile(name, data) {
-  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: 'text/x-opml' }))
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: name.endsWith('.json') ? 'application/json' : 'text/x-opml' }))
   el('a', { href: url, download: name }).click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
@@ -1223,10 +1223,16 @@ function saveFile(name, data) {
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') }
 function download() {
   if (!drive.sealed) return saveBackup()
-  ask('This backup is not encrypted', el('p', { textContent: 'Anyone who gets the file can read it. Keep it in a safe place.' }), [['Cancel'], ['Download', saveBackup, true]])
+  askKind('Download backup', 'The encrypted file opens only in this app, with the password that the outline has now, or its recovery code.', saveBackup)
 }
-function saveBackup() {
-  saveFile(`bulletproof-${today()}.opml`, core.save(state))
+/** Asks whether a download is encrypted. `done(sealed)` gets the answer. */
+function askKind(title, text, done, cancel) {
+  ask(title, el('div', {}, el('p', { textContent: text }), el('p', { textContent: 'Anyone who gets the readable file can read it, also in other outliners. Keep it in a safe place.' })),
+    [['Cancel', cancel], ['Readable', () => done(false)], ['Encrypted', () => done(true), true]])
+}
+function saveBackup(sealed = false) {
+  if (sealed) saveFile(`bulletproof-${today()} (encrypted).json`, sealBackup(makeVault(drive.about, openKeys.of(drive.about.id)), core.save(state)))
+  else saveFile(`bulletproof-${today()}.opml`, core.save(state))
   store.backedUp()
   offerBackup()
 }
@@ -1235,13 +1241,19 @@ $('file').onchange = async () => {
   const file = $('file').files[0]
   $('file').value = ''
   if (!file) return
+  const text = await file.text().catch(() => ''), sealed = findSealed(text)
+  if (sealed) locking.openBackup(sealed, file.name, inside => restore(file.name, inside, true))
+  else restore(file.name, text)
+}
+function restore(name, text, sealed = false) {
   let r
-  try { r = core.readBackup(await file.text()) } catch (error) { console.error(error); r = { error: 'The file could not be read.' } }
+  try { r = core.readBackup(text) } catch (error) { console.error(error); r = { error: 'The file could not be read.' } }
   if (r.error) return ask('This file cannot be restored', el('p', { textContent: `${r.error} Your outline has not changed.` }), [['Close', null, true]])
   const n = r.items.length
   const items = k => `${k.toLocaleString()} ${k === 1 ? 'item' : 'items'}`
   ask('Restore this backup?',
-    el('p', { textContent: `“${file.name}” has ${items(n)}. It replaces everything you have now (${items(core.count(state))}). You can undo this until you close the page.` }),
+    el('div', {}, el('p', { textContent: `“${name}” has ${items(n)}. It replaces everything you have now (${items(core.count(state))}). You can undo this until you close the page.` }),
+      sealed && !drive.sealed && el('p', { className: 'warning', textContent: 'The backup is encrypted, but this outline is not. What is in the backup is stored in readable form here and on Google Drive.' })),
     [['Cancel'], ['Restore', () => run(cmd.replace(r.items), { focus: false }), true]])
 }
 
@@ -1260,7 +1272,7 @@ function clearNotice(id) { notices.get(id)?.box.remove(); notices.delete(id) }
 
 const drive = makeSync(store.drive, () => store.flush(), showDriveState, (vault, state) => store.convert(vault, state))
 const locking = makeLocking({
-  ask, notice, download: saveBackup, convert: (vault, state) => store.convert(vault, state),
+  ask, notice, download: () => saveBackup(), convert: (vault, state) => store.convert(vault, state),
   /** Closes the outline, in all tabs. */
   async lock() {
     syncCursor()
@@ -1522,17 +1534,29 @@ function withAccess(list, why, done) {
 }
 
 const quoted = list => list.map(e => `“${e.name}”`).join(', ')
-/** Downloads every outline: one as it is, and several in a zip file. Gives
-    whether all were there. */
+/** Asks whether the encrypted outlines stay encrypted, if there are any, and
+    downloads every outline. Gives whether all were there. */
 async function downloadAll() {
+  const secret = await encrypted(), rest = outlines.all.filter(e => !secret.some(s => s.id === e.id))
+  if (!secret.length) return saveAll()
+  return new Promise((yes, no) => askKind('Download all outlines',
+    `Encrypted files open only in this app, with the password that each outline has now, or its recovery code.${rest.length ? ` ${quoted(rest)} ${rest.length > 1 ? 'are' : 'is'} not encrypted, and stay${rest.length > 1 ? '' : 's'} readable.` : ''}`,
+    sealed => saveAll(sealed).then(yes, no), () => yes(false)))
+}
+/** One file as it is, and several in a zip file. */
+async function saveAll(sealed = false) {
   await store.flush()
-  const { files, missing } = await collect(() => state)
+  const { files, missing, locked } = await collect(() => state, sealed)
   if (files.length === 1) saveFile(files[0].name, files[0].text)
   else if (files.length) saveFile(`bulletproof-${today()}.zip`, zip(files))
   if (outlines.current) store.backedUp()
+  if (locked.length) {
+    failed(Object.assign(new Error(`${quoted(locked)} ${locked.length > 1 ? 'are' : 'is'} locked, so the download is not complete. Open ${locked.length > 1 ? 'them' : 'it'} once, and download again.`), { kind: 'locked' }))
+    return false
+  }
   if (!missing.length) return true
   const list = [...new Set(missing.map(e => e.account))].filter(a => !tokens.of(a))
-  if (list.length) withAccess(list, `${quoted(missing)} ${missing.length > 1 ? 'are' : 'is'} not in this browser yet, so the download is not complete.`, downloadAll)
+  if (list.length) withAccess(list, `${quoted(missing)} ${missing.length > 1 ? 'are' : 'is'} not in this browser yet, so the download is not complete.`, () => saveAll(sealed))
   else failed(Object.assign(new Error(`${quoted(missing)} could not be read, so the download is not complete.`), { kind: 'other' }))
   return false
 }
