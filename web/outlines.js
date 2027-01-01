@@ -16,6 +16,9 @@ const FOLDER = 'Bulletproof'
 export const baseOf = id => id ? `bulletproof-${id}` : 'bulletproof'
 
 export const folderName = name => name === NAME ? FOLDER : `${FOLDER} – ${name}`
+/** What a folder is called if Google should not see the name of the outline. The
+    letters are from its address, to tell several apart. */
+export const neutralName = folder => `${FOLDER} – Encrypted ${folder.slice(-4)}`
 /** The name of an outline, from the name of its folder. */
 export const nameOf = folder => folder.replace(/^Bulletproof(\s+[-–]\s+|$)/, '').trim() || NAME
 
@@ -95,7 +98,7 @@ export const outlines = {
     const next = now.map((e, i) => {
       const x = was[i] ?? { id: fromDafny(e.dtor_id), account, folder: fromDafny(e.dtor_folder), main: e.dtor_main }
       const f = x.account === account && !x.renamed ? byId.get(x.folder) : null
-      return f ? { ...x, name: nameOf(f.name) } : x
+      return f && !(x.name && f.name === neutralName(f.id)) ? { ...x, name: nameOf(f.name) } : x
     })
     if (JSON.stringify(next) !== JSON.stringify(before)) write(next)
   },

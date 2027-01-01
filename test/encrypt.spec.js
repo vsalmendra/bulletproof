@@ -442,6 +442,41 @@ test('an encrypted backup opens with the password or the code of its day', async
   await shows(two, ['secret one', 'secret two'])
 })
 
+test('the name of an outline is hidden from Google Drive', async ({ browser }) => {
+  test.slow()
+  const page = await begin(browser), two = await device(browser)
+  await encrypt(page)
+  await saved(page)
+  const folder = () => drive.folders.map(f => f.name)
+  const rename = async name => {
+    await page.locator('#crumbs .which').click()
+    await page.getByRole('menuitem', { name: 'Rename…' }).click()
+    await page.getByLabel('Name').fill(name)
+    await press(page, 'Rename')
+  }
+  await rename('Divorce')
+  await expect.poll(folder).toEqual(['Bulletproof – Divorce'])
+  await menu(page, 'Hide the name on Google Drive')
+  await expect(page.getByRole('heading', { name: 'The name is hidden' })).toBeVisible({ timeout: 15000 })
+  await press(page, 'Close')
+  expect(folder()[0]).toMatch(/^Bulletproof – Encrypted .{4}$/)
+  await rename('Lawyer')
+  await saved(page)
+  expect(folder()[0]).toMatch(/^Bulletproof – Encrypted .{4}$/)
+  await expect.poll(() => drive.all.filter(f => f.name.startsWith('keys')).length).toBe(1)
+  expect(onDrive()).not.toMatch(/Divorce|Lawyer/)
+  await expect(page.locator('#crumbs .which')).toHaveText('Lawyer')
+  // A new device shows the neutral name until it is unlocked.
+  await connect(two)
+  await press(two, 'Unlock')
+  await unlock(two, PASSWORD)
+  await shows(two, ['secret one', 'secret two'])
+  await saved(two)
+  await expect(two.locator('#crumbs .which')).toHaveText('Lawyer', { timeout: 15000 })
+  await menu(page, 'Hide the name on Google Drive')
+  await expect.poll(folder, { timeout: 15000 }).toEqual(['Bulletproof – Lawyer'])
+})
+
 test('all outlines at once, encrypted', async ({ browser }) => {
   const page = await begin(browser)
   await encrypt(page)

@@ -17,8 +17,8 @@ import * as core from './core.js'
 import * as log from './log.js'
 import { DriveError, getAccess, makeDrive, toWas, tokens, wasIn } from './google.js'
 import { makeJournal } from './journal.js'
-import { NAME, baseOf, folderName, nameOf, outlines } from './outlines.js'
-import { fromBase64, isSealed, keys, makeVault, meet, nextStep, toBase64 } from './vault.js'
+import { NAME, baseOf, folderName, nameOf, neutralName, outlines } from './outlines.js'
+import { fromBase64, hiddenName, isSealed, keys, makeVault, meet, nextStep, sealName, toBase64 } from './vault.js'
 
 const FORMAT = 1 // of readable files
 const SEALED = 2 // of encrypted ones, and of the last file of a folder
@@ -85,17 +85,28 @@ function makeWork(id, data, flush, share, convert) {
     if (!about) throw new DriveError('missing', 'The key of this outline is not on Google Drive.')
     return about
   }
-  /** Changes the list, and deletes the older ones for good, because an old
-      password opens them. `f` gives the new list. */
-  async function changeLocks(f) {
-    await enter()
+  /** Changes the list, or what is stored with it, and deletes the older ones for
+      good, because an old password opens them. `f` gives what is new. */
+  async function changeAbout(f) {
     const { folder } = entry(), files = await filesIn(folder), about = await locks(files)
     if (about.id !== data.vault?.id) throw new DriveError('other', 'This outline has another key now.')
-    const next = { ...about, n: about.n + 1, locks: await f(about.locks) }
+    const next = { ...about, ...await f(about), n: about.n + 1 }
     await writeKeys(folder, next)
     await data.setLocks(next)
     for (const old of keysIn(files)) await drive.remove(old.id)
   }
+  async function changeLocks(f) {
+    await enter()
+    await changeAbout(async about => ({ locks: await f(about.locks) }))
+  }
+  /** Hides the name of the outline from Google, or shows it. */
+  async function hideName(on) {
+    await enter()
+    await changeAbout(() => ({ name: on ? sealName(data.vault, entry().name) : undefined }))
+    await enter()
+  }
+  /** What the folder should be called. */
+  const called = (vault, folder, name) => vault?.about.name ? neutralName(folder) : folderName(name)
 
   const kindOf = (vault, main) => vault ? { bulletproof: 'sealed', vault: vault.id } : { bulletproof: main ? 'outline' : 'more' }
 
@@ -115,7 +126,7 @@ function makeWork(id, data, flush, share, convert) {
     let e = entry()
     if (e.make) {
       try {
-        await drive.makeFolder({ id: e.folder, name: folderName(e.name), appProperties: { ...kindOf(data.vault, e.main), first: e.make } })
+        await drive.makeFolder({ id: e.folder, name: called(data.vault, e.folder, e.name), appProperties: { ...kindOf(data.vault, e.main), first: e.make } })
       } catch (x) { if (x.kind !== 'taken') throw x } // it was made before, and the answer got lost
       if (data.vault && !keysIn(await filesIn(e.folder)).length) await writeKeys(e.folder, data.vault.about)
       outlines.change(id, { make: undefined, renamed: undefined })
@@ -129,13 +140,22 @@ function makeWork(id, data, flush, share, convert) {
     }
     e = entry()
     if (!there()) throw new DriveError('gone', 'The folder of this outline is not on Google Drive any more.')
-    if (e.renamed) {
-      if (about.name !== folderName(e.name)) await drive.rename(e.folder, folderName(e.name))
-      if (entry().name === e.name) outlines.change(id, { renamed: undefined })
-    } else if (nameOf(about.name) !== e.name) outlines.change(id, { name: nameOf(about.name) })
     const way = meet(data.vault?.id ?? '', about.appProperties.vault ?? '')
     if (way === 'Unlock') throw new DriveError('locked', 'This outline was encrypted on another device.')
     if (way === 'AskReadable') throw new DriveError('readable', 'This outline is not encrypted on Google Drive any more.')
+    if (data.vault && (about.name === neutralName(e.folder)) !== !!data.vault.about.name) {
+      // Another device may have hidden the name, or shown it.
+      const now = await locks()
+      if (now.id === data.vault.id && now.n > data.vault.about.n) await data.setLocks(now)
+    }
+    const hidden = hiddenName(data.vault)
+    if (e.renamed && hidden !== null && hidden !== e.name) await changeAbout(() => ({ name: sealName(data.vault, e.name) }))
+    const to = called(data.vault, e.folder, e.name)
+    if (e.renamed || hidden !== null || about.name === neutralName(e.folder)) {
+      if (about.name !== to) await drive.rename(e.folder, to)
+      if (e.renamed) { if (entry().name === e.name) outlines.change(id, { renamed: undefined }) }
+      else if (hidden !== null && hidden !== e.name) outlines.change(id, { name: hidden })
+    } else if (nameOf(about.name) !== e.name) outlines.change(id, { name: nameOf(about.name) })
 
     const state = await data.state()
     if (state?.folder !== e.folder) {
@@ -261,7 +281,8 @@ function makeWork(id, data, flush, share, convert) {
     const from = entry(), was = await drive.about(from.folder), folder = await drive.newName()
     let next = await drive.newName(), n = 0, copy = null, up = null
     outlines.change(id, { drafts: [...from.drafts ?? [], folder] })
-    await drive.makeFolder({ id: folder, name: folderName(from.name), appProperties: { ...kindOf(vault, false), bulletproof: 'moving', first: next, ...toWas([from.folder, ...wasIn(was.appProperties)]) } })
+    if (vault && hiddenName(data.vault) !== null) vault.about.name = sealName(vault, from.name)
+    await drive.makeFolder({ id: folder, name: called(vault, folder, from.name), appProperties: { ...kindOf(vault, false), bulletproof: 'moving', first: next, ...toWas([from.folder, ...wasIn(was.appProperties)]) } })
     if (vault) await writeKeys(folder, vault.about)
     const done = { read: (await data.state()).n, copied: null, checked: null, closed: false, ready: false }
     const steps = {
@@ -343,7 +364,7 @@ function makeWork(id, data, flush, share, convert) {
     await tidy(files)
   }
 
-  return { entry, token, drive, round, move, locks, changeLocks, lookAgain() { looked = 0 } }
+  return { entry, token, drive, round, move, locks, changeLocks, hideName, lookAgain() { looked = 0 } }
 }
 
 /** Keeps the outline of this tab and Google Drive in agreement. `changed()` is
@@ -492,6 +513,7 @@ export function makeSync(data, flush, changed, convert) {
     /** Encrypts the outline, or the reverse, see above. */
     move: vault => alone(() => work.move(vault)),
     changeLocks: f => alone(() => work.changeLocks(f)),
+    hideName: on => alone(() => work.hideName(on)),
     /** Saves an outline whose folder was deleted to a new one. */
     async saveAgain() {
       const folder = await drive.newName(), make = await drive.newName()
