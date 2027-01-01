@@ -73,7 +73,7 @@ export function promises(files) {
   const modules = read(files), home = modules.Promises
   if (!home) return new Map()
   const code = new Set([...files['Promises.dfy'].matchAll(/^\/\/ Code: (.*)$/gm)].flatMap(x => x[1].trim().split(/\s+/)))
-  const out = new Map([['The code that the promises are about', [...code].sort().join(' ')]])
+  const out = new Map()
   const visit = (module, text) => {
     const m = modules[module]
     for (const [, first, second] of text.replace(/'"'|"(?:[^"\\]|\\.)*"/g, '').matchAll(/(?<![\w.])(\w+[?']*)(?:\.(\w+[?']*))?/g)) {
@@ -114,7 +114,7 @@ export function compare(before, after) {
   if (commands(before) !== commands(after)) out.push('The scripts of package.json are changed, and some of them check the proofs.')
   let next
   try { next = promises(filesAt(after)) } catch (e) { return [...out, `The promises cannot be read: ${e.message}`] }
-  for (const w of weakened(promises(filesAt(before)), next)) out.push(w.after === null ? `${w.name} is gone. It was:\n    ${w.before}` : `${w.name} is changed.\n    Before: ${w.before}\n    After:  ${w.after}`)
+  for (const w of weakened(promises(filesAt(before)), next)) out.push(w.after === null ? `${w.name} is gone, or is now called code that a promise is about. It was:\n    ${w.before}` : `${w.name} is changed.\n    Before: ${w.before}\n    After:  ${w.after}`)
   return out
 }
 

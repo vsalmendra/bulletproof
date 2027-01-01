@@ -21,7 +21,8 @@ test('what weakens a promise needs approval', () => {
   assert.deepEqual(after('Promises.dfy', '    ensures App.Load(App.Save(a)).Some?\n', ''), ['Promises.BackupsLoseNothing'])
   assert.deepEqual(after('Promises.dfy', 'requires App.Good(a)\n', 'requires App.Good(a) && a.query == ""\n').length, 1)
   assert.deepEqual(after('Promises.dfy', 'lemma UndoGivesBack', 'lemma UndoGivesSomething'), ['Promises.UndoGivesBack'])
-  assert.deepEqual(after('Promises.dfy', '// Code: ', '// Code: Outline.WF '), ['The code that the promises are about', 'Outline.WF'])
+  assert.deepEqual(after('Promises.dfy', '// Code: ', '// Code: Outline.WF '), ['Outline.WF'])
+  assert.deepEqual(after('Promises.dfy', '// Code: ', '// Code: Something.New '), [])
   // Also when the promise stays as it is and its words mean something else.
   assert.deepEqual(after('Outline.dfy', '(|s| > 0 ==> s[0].depth == 0) &&', ''), ['Outline.WF'])
   assert.deepEqual(after('Vault.dfy', 'd.closed == o.closed', 'true'), ['Vault.Fine'])

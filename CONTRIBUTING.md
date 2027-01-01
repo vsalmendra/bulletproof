@@ -55,7 +55,7 @@ When another pull request was merged first, merge `main` into your branch, put y
 A pull request needs the approval of a person, in addition to the above, when it
 
 - removes a promise or changes what it says,
-- changes a definition that a promise uses, such as what a valid outline is, or the list of the code that the promises are about,
+- changes a definition that a promise uses, such as what a valid outline is, or calls it code that the promises are about,
 - changes this protection: `.github/`, `scripts/promises.mjs`, `scripts/audit.mjs` or the scripts in `package.json`.
 
 New promises, new code and other proofs need none. `npm run promises` lists every promise with the definitions it uses, and `node scripts/promises.mjs compare origin/main HEAD` shows what would need approval.
