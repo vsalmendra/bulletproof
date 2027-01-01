@@ -123,6 +123,13 @@ export function makeVault(about, key) {
   }
 }
 
+// ----- The name of an outline, if Google should not see it -----
+
+const placeOfName = id => `bulletproof name ${id}`
+export const sealName = ({ id, seal }, name) => toBase64(seal(placeOfName(id), name))
+/** The name that is stored with the locked copies of the key, or null. */
+export const hiddenName = vault => vault?.about.name ? vault.open(placeOfName(vault.id), fromBase64(vault.about.name)) : null
+
 // ----- Encrypted backups -----
 
 const BACKUP = 'bulletproof backup'

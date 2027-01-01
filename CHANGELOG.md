@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.23.0 (2027-01-01)
+
+- The name of an encrypted outline can be hidden from Google: choose "Hide the name on Google Drive" in the menu. Nothing changes until you do.
+
 ## 0.22.0 (2027-01-01)
 
 - For encrypted outlines, the app asks again for the password or a passkey before it downloads a readable file, removes a passkey, or locks less often. Nothing happens to your data.

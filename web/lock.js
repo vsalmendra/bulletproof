@@ -185,7 +185,7 @@ export function makeLocking(page, drive) {
 
   function turnOn() {
     ask('Encrypt this outline?', el('div', {},
-      el('p', { textContent: 'Only someone with the password can read it then, in this browser and on Google Drive. Google can still see the name of the outline, and the number, size and time of changes.' }),
+      el('p', { textContent: 'Only someone with the password can read it then, in this browser and on Google Drive. Google can still see the name of the outline, unless you hide it in the menu afterwards, and the number, size and time of changes.' }),
       el('p', { textContent: 'The readable files on Google Drive are deleted for good, after the encrypted copy was checked. If you put files of your own in that folder, take them out first. Backups that you downloaded stay readable.' }),
       el('p', { className: 'warning', textContent: 'If you lose both the password and the recovery code, the outline is lost for good. Download a backup first.' })),
     [['Cancel'], ['Download backup', () => { page.download(); turnOn() }], ['Go on', encrypt, true]])
@@ -272,6 +272,8 @@ export function makeLocking(page, drive) {
     ['Remove', () => confirm('Remove this passkey', 'First show that this outline is yours. Any way to open it works here, also the passkey that you remove.', 'Remove', () => busy('Removing the passkey…', () => drive.changeLocks(locks => removePasskey(locks, lock.id))).then(showLeft, failed)), true]])
   const showLeft = () => ask('The passkey is removed', el('p', { textContent: 'Other devices still take it until they reach Google Drive.' }), close)
 
+  const hideName = on => busy('Changing the name on Google Drive…', () => drive.hideName(on)).then(() => on && ask('The name is hidden', el('p', { textContent: 'The folder on Google Drive has a neutral name now. A new device shows that one until you unlock the outline there. Google may still have the old name in the history of the folder.' }), close), failed)
+
   function turnOff() {
     confirm('Turn off encryption?', 'The outline is stored in readable form then, here and on Google Drive.', 'Turn off', () =>
       busy('Turning off encryption…', () => drive.move(null)).catch(failed))
@@ -334,6 +336,7 @@ export function makeLocking(page, drive) {
       { label: 'Lock by itself…', act: chooseRule },
       { label: 'Change password…', act: changePassword },
       ...usable || passkeysOf(drive.about).length ? [{ label: 'Passkeys…', act: showPasskeys }] : [],
+      { label: 'Hide the name on Google Drive', checked: !!drive.about.name, act: () => hideName(!drive.about.name) },
       { label: 'Turn off encryption…', act: turnOff },
     ] : offered() ? [{ label: 'Encrypt this outline…', act: turnOn }] : [],
     /** Asks for the password of an encrypted backup. `done(text)` gets what is
