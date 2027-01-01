@@ -169,6 +169,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both. The time on tasks is never more than the time tracked |
 | `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops. A task without an answer stops at most 10 minutes after its limit, and asking for more minutes never changes the time that was counted |
 | `Links.dfy` | Links between items | "Linked from" has all items that link to one, and no others. The address of an item gives back its reference |
+| `Size.dfy` | How large the text is | Larger and smaller always end at one of the sizes, and the way back leads to the same one |
 | `Highlight.dfy` | Colours of code | The coloured parts together are exactly the code |
 | `Markdown.dfy` | Markdown | Every text can be read. Links only go to web and mail addresses. A text that is written so that nothing in it means anything is read back as it was, without styles |
 | `Document.dfy` | Markdown documents to items and back | Every document gives a valid outline. Everything up to the next heading of the same or a higher level is nested under a heading |
