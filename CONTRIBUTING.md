@@ -47,3 +47,22 @@ Pull requests are merged one after the other, each tested together with everythi
 - Merge only when `build` has passed on a branch that is up to date with `main`. The setting "Require branches to be up to date before merging" makes GitHub refuse anything else. Where it is off, check it before merging.
 
 When another pull request was merged first, merge `main` into your branch, put your release above the new one, give it the next number, and wait for CI again. Merge with "Squash and merge".
+
+## Changing a promise
+
+[`dafny/Promises.dfy`](dafny/Promises.dfy) says what the app promises, such as that a backup gives back the same outline. The other files have the code and how it is proved. They can change freely, as long as the promises still hold.
+
+A pull request needs the approval of a person, in addition to the above, when it
+
+- removes a promise or changes what it says,
+- changes a definition that a promise uses, such as what a valid outline is, or calls it code that the promises are about,
+- changes this protection: `.github/`, `scripts/promises.mjs`, `scripts/audit.mjs` or the scripts in `package.json`.
+
+New promises, new code and other proofs need none. `npm run promises` lists every promise with the definitions it uses, and `node scripts/promises.mjs compare origin/main HEAD` shows what would need approval.
+
+The check `promises` compares each pull request with `main`. It is always the version on `main` that runs, so a pull request cannot change it for itself. If something needs approval, the check waits: open it, read under "Summary" what changes, and choose "Review deployments". Never approve it on behalf of the owner, and do not weaken a promise to get a proof through.
+
+GitHub only enforces this with these settings, which the owner of the project makes once:
+
+1. Settings → Environments → New environment, named `promises`, with "Required reviewers" on and the owner as reviewer. Leave "Prevent self-review" off if the owner also opens the pull requests. Turn off "Allow administrators to bypass configured protection rules".
+2. Settings → Rules → Rulesets → New branch ruleset, for the default branch, with "Require status checks to pass" and the checks `build` and `promises`, and "Require branches to be up to date before merging".

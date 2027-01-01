@@ -177,6 +177,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Undo.dfy` | Undo on the log | Taking a step back gives what was there before it. A part of an item that someone else changed since then stays as it is. Redo gives back what undo took away |
 | `Sync.dfy` | Files on Google Drive | A device that reads the chosen files has every change. Removing old files never removes one that is needed |
 | `Vault.dfy` | Turning encryption on and off, and the ways to open an outline | The old folder is only removed when a copy of everything that was ever written to it was read back, and nobody can add to it any more. A folder that is encrypted never gets a readable file. Adding and removing passkeys and changing the password never takes away the password or the recovery code. A longer password never counts as weaker |
+| `Promises.dfy` | Not part of the app | The main results of the other files in one place. Weakening one needs the approval of a person: see [`CONTRIBUTING.md`](CONTRIBUTING.md) |
 | `Cost.dfy` | Not part of the app | How many rows are looked at, at worst. See below |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
