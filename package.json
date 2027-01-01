@@ -1,6 +1,6 @@
 {
   "name": "bulletproof",
-  "version": "0.20.1",
+  "version": "0.20.2",
   "private": true,
   "description": "An outliner whose logic is written and proved correct in Dafny",
   "license": "AGPL-3.0-only",
@@ -8,6 +8,7 @@
   "scripts": {
     "verify": "dafny verify --verification-time-limit 60 dafny/*.dfy",
     "audit": "node scripts/audit.mjs",
+    "promises": "node scripts/promises.mjs list",
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
     "test:browser": "playwright test",

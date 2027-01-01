@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.20.2 (2027-01-01)
+
+- Behind the scenes: what the app promises about your data can only be weakened with the approval of a person. Nothing happens to your data.
+
 ## 0.20.1 (2027-01-01)
 
 - Turning many items into something else, and copying many as mirrors, is much faster in large outlines.
