@@ -105,6 +105,8 @@ export const command = {
   setBoard: (id, on) => K.create_SetBoard(ident(id), on),
   paste: (id, a, b, own, html, plain) =>
     at(id, K.create_Paste(ident(id), num(a), num(b), toDafny(own), toDafny(html), toDafny(plain))),
+  /** As it is: lines become one code block. */
+  pasteRaw: (id, a, b, plain) => at(id, K.create_PasteRaw(ident(id), num(a), num(b), toDafny(plain))),
   /** These two need `timing.giveRefs` first. */
   putMirror: (of, id) => at(id, K.create_PutMirror(ident(of), ident(id))),
   mirrorTo: (x, y, target, place) => at(x, K.create_MirrorTo(ident(x), ident(y), ident(target), Edits.Place['create_' + place]())),
@@ -252,6 +254,9 @@ export const copy = (state, x, y, cut = false) => clip(option(api.Copy(state, id
 /** Mirrors of the items, for the clipboard. The items need references. */
 export const copyMirrors = (state, x, y) => clip(option(api.CopyMirrors(state, ident(x), ident(y))))
 
+/** Items, or the whole page, as a Markdown document. */
+export const copyMarkdown = (state, x, y) => { const t = option(api.CopyMarkdown(state, ident(x), ident(y))); return t && fromDafny(t) }
+export const pageMarkdown = state => fromDafny(api.PageMarkdown(state))
 /** A clipping as if it had been copied and not cut. */
 export function asCopy(own) {
   let s = option(api.Load(toDafny(own)))

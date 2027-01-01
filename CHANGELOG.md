@@ -2,6 +2,11 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.21.0 (2027-01-01)
+
+- Paste a Markdown document: what follows a heading is nested under it, and code, tables and styles are kept. Ctrl+Shift+V pastes it as it is, as one code block.
+- Copy items as Markdown from their menu, or download the open page as a Markdown file from the main menu. Keep using backups: a Markdown file does not have everything.
+
 ## 0.20.2 (2027-01-01)
 
 - Behind the scenes: what the app promises about your data can only be weakened with the approval of a person. Nothing happens to your data.

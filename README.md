@@ -26,7 +26,8 @@ What sets it apart is that the outliner itself is written in [Dafny](https://daf
 - On a phone, the search is an icon that opens over the whole bar, and the calendar and the time pane come up from the bottom. A tap on the outline closes them. Hold a finger on a bullet, or press the three dots above the keyboard, for the menu of an item.
 - When a new version is online, an open page reloads itself after a minute without use, and shows what it showed before. Opening the page gets the newest version if there is a connection. An open page waits while a session is running.
 - Undo and redo for everything, including a restore. The history is still there after a reload, and only takes back your own changes and not those of other tabs and devices.
-- Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. Copied items paste into other applications as nested lists.
+- Paste indented text, bulleted or numbered lists, HTML lists (Google Docs, Word, web pages) and OPML. A Markdown text with headings, code or tables becomes items too: what follows a heading is nested under it. Ctrl+Shift+V (⌘⇧V) pastes a text as it is, and several lines as one code block.
+- "Copy as Markdown" in the menu of an item, and "Download as Markdown" in the main menu, for the open page with everything in it. Headings, to-dos, numbers, quotes, code, notes, links and most styles are kept. Colours, underlining, mirrors and tracked time are not, so it does not replace a backup. Copied items paste into other applications as nested lists.
 - Backups are OPML files, which other outliners can open, though they show the text without its formatting. Restoring accepts those of other outliners too.
 
 - Show an item as a board: type `/board`, or use "Show as a board" in its menu. The items under it are columns and theirs are cards. Drag them, or move them with Alt+Shift+← → (⌃⇧← →). They stay ordinary items, which the outline shows where they were.
@@ -167,6 +168,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Links.dfy` | Links between items | "Linked from" has all items that link to one, and no others. The address of an item gives back its reference |
 | `Highlight.dfy` | Colours of code | The coloured parts together are exactly the code |
 | `Markdown.dfy` | Markdown | Every text can be read. Links only go to web and mail addresses. A text that is written so that nothing in it means anything is read back as it was, without styles |
+| `Document.dfy` | Markdown documents to items and back | Every document gives a valid outline. Everything up to the next heading of the same or a higher level is nested under a heading |
 | `Reminders.dfy` | Items with a date and a time | There is a reminder for exactly the items that are not completed and have a time and a day. Looking at one stretch of time after the other shows each one once |
 | `Calendar.dfy` | Dates in items | An item is listed on a day exactly when its text or note has that date. Mirrors are left out, because their originals are listed. Every session and entry is, as long as its text starts with its date |
 | `Versions.dfy` | Versions of items | The order in which changes arrive does not matter, and getting one twice does no harm. Removing what a checkpoint covers never changes the outline |
