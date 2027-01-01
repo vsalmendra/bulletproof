@@ -1477,14 +1477,17 @@ function saveFile(name, data) {
 const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-') }
 function download() {
   if (!drive.sealed) return saveBackup()
-  askKind('Download backup', 'The encrypted file opens only in this app, with the password that the outline has now, or its recovery code.', saveBackup)
+  askKind('Download backup', 'The encrypted file opens only in this app, with the password that the outline has now, or its recovery code.',
+    sealed => sealed ? saveBackup(true) : proved(() => saveBackup()))
 }
+/** Asks who it is before this outline is written in readable form. */
+const proved = done => locking.confirmReadable([{ name: outlines.current.name, about: drive.about }], done).catch(failed)
 /** Saves the page that is open, or the whole outline. */
 function downloadMarkdown() {
   const name = shown.title ? nameOf(shown.title).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim().slice(0, 80) : ''
   const save = () => saveFile(`${name || `bulletproof-${today()}`}.md`, core.pageMarkdown(state))
   if (!drive.sealed) return save()
-  ask('Download as Markdown', el('p', { textContent: 'The file is not encrypted. Anyone who gets it can read it.' }), [['Cancel', null], ['Download', save, true]])
+  ask('Download as Markdown', el('p', { textContent: 'The file is not encrypted. Anyone who gets it can read it.' }), [['Cancel', null], ['Download', () => proved(save), true]])
 }
 /** Asks whether a download is encrypted. `done(sealed)` gets the answer. */
 function askKind(title, text, done, cancel) {
@@ -1805,7 +1808,11 @@ async function downloadAll() {
   if (!secret.length) return saveAll()
   return new Promise((yes, no) => askKind('Download all outlines',
     `Encrypted files open only in this app, with the password that each outline has now, or its recovery code.${rest.length ? ` ${quoted(rest)} ${rest.length > 1 ? 'are' : 'is'} not encrypted, and stay${rest.length > 1 ? '' : 's'} readable.` : ''}`,
-    sealed => saveAll(sealed).then(yes, no), () => yes(false)))
+    sealed => {
+      const save = () => saveAll(sealed).then(yes, no)
+      if (sealed) save()
+      else locking.confirmReadable(secret.filter(s => s.open), save, () => yes(false)).catch(no)
+    }, () => yes(false)))
 }
 /** One file as it is, and several in a zip file. */
 async function saveAll(sealed = false) {

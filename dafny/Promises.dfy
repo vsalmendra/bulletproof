@@ -21,7 +21,7 @@ include "Highlight.dfy"
 // The names after "Code:" are what the promises are about. Everything else that
 // a promise uses gives it its meaning, and is protected with it.
 //
-// Code: App.Command Timer.Command App.LockDue App.Step App.Load App.Save App.Undo App.FromItems Opml.Read Timer.Step Timer.Record App.UndoLast
+// Code: App.Command Timer.Command App.LockDue App.Looser App.Step App.Load App.Save App.Undo App.FromItems Opml.Read Timer.Step Timer.Record App.UndoLast
 // Code: Edits.Move Mirror.TakePlace Mirror.Stand Format.Apply Format.Pieces Kinds.WithKind Board.Beside Calendar.Find
 // Code: Links.Backlinks Links.RefIn Reminders.All Reminders.Due Entries.Report Highlight.Tokens Markdown.Inline Markdown.Plain Markdown.Read
 // Code: Undo.Back Versions.Merge Versions.Replay View.OnScreenRows Paste.Level Vault.Next Vault.After Vault.Meet
@@ -195,6 +195,13 @@ module Promises {
   lemma LocksOnlyWhenAsked(now: int, used: int, left: Option<int>, after: int, leaving: bool, timing: bool)
     requires App.LockDue(now, used, left, after, leaving, timing)
     ensures (after > 0 && now - used >= after) || (leaving && left.Some?)
+  {}
+
+  // The app asks who it is before a setting that is looser.
+  lemma StricterLocks(now: int, used: int, left: Option<int>, after: int, leaving: bool, after': int, leaving': bool, timing: bool)
+    requires !App.Looser(after, leaving, after', leaving')
+    requires App.LockDue(now, used, left, after, leaving, timing)
+    ensures App.LockDue(now, used, left, after', leaving', timing)
   {}
 
   // ----- Time -----

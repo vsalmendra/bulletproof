@@ -26,9 +26,13 @@ export async function collect(here, sealed = false) {
   }
   return { files, missing, locked }
 }
-/** The outlines that are encrypted. */
+/** The outlines that are encrypted, and what is stored here about that. `open`
+    tells whether this browser can read them now. */
 export async function encrypted() {
-  const all = await Promise.all(outlines.all.map(async e => await aboutOf(e.id) && e))
+  const all = await Promise.all(outlines.all.map(async e => {
+    const about = await aboutOf(e.id)
+    return about && { id: e.id, name: e.name, about, open: !!await keys.find(about.id) }
+  }))
   return all.filter(Boolean)
 }
 

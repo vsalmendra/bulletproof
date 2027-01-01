@@ -2,7 +2,7 @@
 // and off, changing the password, and passkeys. How it works is in vault.js,
 // passkey.js, journal.js and sync.js.
 import { $, el } from './dom.js'
-import { lockDue } from './core.js'
+import { lockDue, looser } from './core.js'
 import { outlines } from './outlines.js'
 import { atSide } from './side.js'
 import { canUsePasskeys, forget, makePasskey, usePasskey } from './passkey.js'
@@ -42,7 +42,7 @@ async function openOthers(passkey) {
 }
 
 /** Asks for a passkey if there is one, or for the password. `done(key)` is
-    called with the key. */
+    called with the key, and the passkey if it was one. */
 function form(about, done, label = 'Unlock') {
   const password = passwordForm(about, done, label), creds = passkeysOf(about).map(l => l.cred)
   if (!creds.length || !globalThis.PublicKeyCredential) return password
@@ -60,7 +60,7 @@ function form(about, done, label = 'Unlock') {
       const passkey = await usePasskey(creds), key = await openWithPasskey(about, passkey)
       if (key) {
         await openOthers(passkey).catch(console.error)
-        return await done(key)
+        return await done(key, passkey)
       }
       tell(wrong, 'This passkey does not open the outline. Use the password.')
       showPassword()
@@ -192,10 +192,23 @@ export function makeLocking(page, drive) {
   }
 
   /** Asks for the password or a passkey before something that needs it. */
-  function confirm(title, text, label, done) {
-    const { f, input } = form(drive.about, () => { $('dialog').close(); done() }, label)
+  function confirm(title, text, label, done, about = drive.about) {
+    const { f, input } = form(about, (_, passkey) => { $('dialog').close(); done(passkey) }, label)
     ask(title, el('div', {}, el('p', { textContent: text }), f), [['Cancel']])
     input.focus()
+  }
+
+  /** Asks who it is before encrypted outlines are written in readable form.
+      `list` has the name of each and what is known about its encryption. A
+      passkey that opens several is asked for once. */
+  function confirmReadable(list, done, cancel) {
+    const next = async (i, passkey) => {
+      while (passkey && i < list.length && await openWithPasskey(list[i].about, passkey)) i++
+      if (i === list.length) return done()
+      confirm('Is this outline yours?', `The file has everything in “${list[i].name}” in readable form.`, 'Go on', passkey => next(i + 1, passkey).catch(failed), list[i].about)
+      if (cancel) $('dialog').querySelector('.actions:last-child button').addEventListener('click', cancel)
+    }
+    return next(0, null)
   }
 
   function changePassword() {
@@ -256,7 +269,7 @@ export function makeLocking(page, drive) {
     el('p', { textContent: 'It does not open this outline any more. The password and the recovery code still do. In your password manager the passkey stays until you delete it there.' }),
     el('p', { textContent: 'If someone else may have it, encrypt the outline again. That makes a new key, and an old copy of the files does not help them with what you write from then on.' })),
   [['Cancel'], ['Encrypt again…', () => confirm('Encrypt again', 'You choose a new password and get a new recovery code. All passkeys have to be added again.', 'Go on', encrypt)],
-    ['Remove', () => busy('Removing the passkey…', () => drive.changeLocks(locks => removePasskey(locks, lock.id))).then(showLeft, failed), true]])
+    ['Remove', () => confirm('Remove this passkey', 'First show that this outline is yours. Any way to open it works here, also the passkey that you remove.', 'Remove', () => busy('Removing the passkey…', () => drive.changeLocks(locks => removePasskey(locks, lock.id))).then(showLeft, failed)), true]])
   const showLeft = () => ask('The passkey is removed', el('p', { textContent: 'Other devices still take it until they reach Google Drive.' }), close)
 
   function turnOff() {
@@ -302,11 +315,17 @@ export function makeLocking(page, drive) {
       field('When it is not used', after),
       el('label', { className: 'check' }, leaving, ' Also when I go to another app or tab'),
       el('p', { textContent: 'This is for all encrypted outlines in this browser. While a session or a task is running, the outline stays open, because locking would stop its time.' })),
-    [['Cancel'], ['Save', () => { try { localStorage.setItem(RULE, JSON.stringify({ after: Number(after.value), leaving: leaving.checked })) } catch (e) { failed(e) } }, true]])
+    [['Cancel'], ['Save', () => {
+      const next = { after: Number(after.value), leaving: leaving.checked }
+      const save = () => { try { localStorage.setItem(RULE, JSON.stringify(next)) } catch (e) { failed(e) } }
+      if (looser(now, next)) confirm('Lock less often', 'Outlines can stay open for longer then. First show that this outline is yours.', 'Save', save)
+      else save()
+    }, true]])
   }
 
   return {
     check,
+    confirmReadable,
     /** Whether a dialog only waits. What other devices wrote can be shown then. */
     get working() { return working },
     /** What the menu offers. */
