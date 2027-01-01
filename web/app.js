@@ -17,6 +17,7 @@ import { makeSuggestions } from './suggest.js'
 import { choose } from './choose.js'
 import { releases } from './releases.js'
 import { atSide, beSide, makeSide, roomy } from './side.js'
+import { larger, smaller, sizeMenu } from './size.js'
 import { drawCode } from './code.js'
 import { ink, lookOf } from './ink.js'
 import { dropOnBoard, fill, fillBoard } from './board.js'
@@ -155,6 +156,7 @@ function growNotes(list) {
   const heights = notes.map(n => n.scrollHeight)
   notes.forEach((n, i) => { n.style.height = heights[i] + 'px' })
 }
+addEventListener('textsize', () => growNotes([titleBox, ...rows.values()]))
 
 function makeRow(id) {
   const handle = el('div', { className: 'handle', title: 'Click to zoom in, drag to move' })
@@ -733,6 +735,8 @@ document.addEventListener('keydown', e => {
     if (key === "'") return done(actions.home)
     if (key === '/') return done(showHelp)
     if (code === 'KeyJ' && !shift) return done(jumpDialog)
+    if (code === 'Period' && shift) return done(larger)
+    if (code === 'Comma' && shift) return done(smaller)
   }
   if (altish && !shift && code === 'Comma') return done(actions.zoomOut)
   if (e.target === $('search')) return searchKey(e)
@@ -1413,6 +1417,7 @@ $('more').onclick = () => {
     { label: 'Clear all data…', act: startClear },
     '-',
     ...on ? [{ label: 'Go to…', keys: keys('Ctrl+J', '⌘J'), act: jumpDialog }, { label: 'Read only', checked: reading, act: () => setReading(!reading) },
+    sizeMenu([keys('Ctrl+Shift+,', '⌘⇧,'), keys('Ctrl+Shift+.', '⌘⇧.')]),
     ...roomy() ? [{ label: 'Side by side', checked: side.shown, act: () => side.shown ? side.close() : openSide(null) }] : [],
     ...shown.title && !reading ? [{ label: shown.board ? 'Show as a list' : 'Show as a board', act: () => toggleBoard(shown.title.id) }] : [],
     { label: shown.hideDone ? 'Show done' : 'Hide done', keys: keys('Ctrl+O', '⌘O'), act: actions.hideDone }] : [],
@@ -1444,6 +1449,7 @@ function showHelp() {
     ['Move up or down', keys('Alt+Shift+↑ ↓', '⌘⇧↑ ↓')], ['Collapse, expand', keys('Ctrl+↑ ↓', '⌘↑ ↓')],
     ['On a board: to the next column', keys('Alt+Shift+← →', '⌃⇧← →')],
     ['Zoom in, zoom out', keys('Alt+. Alt+,', '⌘. ⌘,')], ['Home', keys("Ctrl+'", "⌘'")],
+    ['Larger text, smaller text', keys('Ctrl+Shift+. ,', '⌘⇧. ,')],
     ['Select items', 'Shift+↑ ↓'], ['Duplicate', keys('Alt+Shift+D', '⌘⇧D')],
     ['Delete', keys('Ctrl+Shift+Backspace', '⌘⇧⌫')], ['Search', 'Esc'], ['Go to an item, starred items', keys('Ctrl+J', '⌘J')], ['Choose a command', '/'],
     ['Search: one of two words', 'milk OR bread'], ['Search: without a word', '-milk'], ['Search: exact words', '"fresh milk"'],

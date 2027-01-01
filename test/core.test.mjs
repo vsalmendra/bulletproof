@@ -549,3 +549,11 @@ test('very long texts', () => {
     assert.equal(core.copy(s, core.view(s).rows[0].id, core.view(s).rows[0].id).plain.length, plain.length + 3)
   }
 })
+
+test('the size of the text', () => {
+  const up = []
+  for (let n = 75; up.at(-1) !== n; n = core.otherTextSize(n, true)) up.push(n)
+  assert.deepEqual(up, [75, 85, 100, 115, 130, 150, 175, 200])
+  assert.deepEqual(up.map(n => core.otherTextSize(n, false)), [75, 75, 85, 100, 115, 130, 150, 175])
+  assert.deepEqual([150, 75, 0, -3, 1e9, 99.6, 120].map(core.textSize), [150, 75, 100, 100, 100, 100, 100])
+})

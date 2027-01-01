@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight, Board, Kinds, Markdown } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight, Board, Kinds, Markdown, Size } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -319,6 +319,9 @@ export const lockDue = ({ now, used, left, after, leaving, timing }) =>
   api.LockDue(num(now), num(used), left === null ? Base.Option.create_None() : Base.Option.create_Some(num(left)), num(after), leaving, timing)
 /** Whether an outline can stay open for longer with the rule `b` than with `a`. */
 export const looser = (a, b) => api.Looser(num(a.after), a.leaving, num(b.after), b.leaving)
+/** One of the sizes that the text can have, in percent, and the one next to it. */
+export const textSize = kept => Size.__default.TextSize(num(Math.round(kept))).toNumber()
+export const otherTextSize = (now, larger) => Size.__default.OtherTextSize(num(now), larger).toNumber()
 
 // ----- Time tracking -----
 
