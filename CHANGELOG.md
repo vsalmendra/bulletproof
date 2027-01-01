@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.22.0 (2027-01-01)
+
+- For encrypted outlines, the app asks again for the password or a passkey before it downloads a readable file, removes a passkey, or locks less often. Nothing happens to your data.
+
 ## 0.21.0 (2027-01-01)
 
 - Paste a Markdown document: what follows a heading is nested under it, and code, tables and styles are kept. Ctrl+Shift+V pastes it as it is, as one code block.

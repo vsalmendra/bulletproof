@@ -1188,6 +1188,18 @@ module App {
   }
   function LeaveTime(): int { 1500 }
 
+  // Whether an outline can stay open for longer with the second setting than
+  // with the first.
+  predicate Looser(after: int, leaving: bool, after': int, leaving': bool)
+  { (after > 0 && (after' <= 0 || after' > after)) || (leaving && !leaving') }
+
+  // With a setting that is not looser, it locks whenever it did before.
+  lemma StricterLocks(now: int, used: int, left: Option<int>, after: int, leaving: bool, after': int, leaving': bool, timing: bool)
+    requires !Looser(after, leaving, after', leaving')
+    requires LockDue(now, used, left, after, leaving, timing)
+    ensures LockDue(now, used, left, after', leaving', timing)
+  {}
+
   // Without a setting it stays open, and being used keeps it open.
   lemma LocksOnlyWhenAsked(now: int, used: int, left: Option<int>, after: int, leaving: bool, timing: bool)
     requires LockDue(now, used, left, after, leaving, timing)

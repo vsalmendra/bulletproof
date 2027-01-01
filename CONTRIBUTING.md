@@ -65,4 +65,7 @@ The check `promises` compares each pull request with `main`. It is always the ve
 GitHub only enforces this with these settings, which the owner of the project makes once:
 
 1. Settings → Environments → New environment, named `promises`, with "Required reviewers" on and the owner as reviewer. Leave "Prevent self-review" off if the owner also opens the pull requests. Turn off "Allow administrators to bypass configured protection rules".
-2. Settings → Rules → Rulesets → New branch ruleset, for the default branch, with "Require status checks to pass" and the checks `build` and `promises`, and "Require branches to be up to date before merging".
+2. Settings → Actions → Policies → a new policy for the workflow `.github/workflows/promises.yml`, with "Restrict events" on and `pull_request_target` allowed. Since December 2026, [GitHub blocks that event](https://github.blog/changelog/2026-11-02-pull_request_target-blocked-by-default-december-2) in public repositories otherwise, and the check fails before it starts.
+3. Settings → Rules → Rulesets → New branch ruleset, for the default branch, with "Require status checks to pass" and the checks `build` and `promises`, and "Require branches to be up to date before merging".
+
+This stops a promise from being weakened by mistake or without being noticed. It does not stop somebody who can change the settings of the repository. Until the settings are made, run the comparison by hand before each merge.

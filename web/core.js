@@ -317,6 +317,8 @@ export const backupDue = (now, since, declined, every, changed) =>
 
 export const lockDue = ({ now, used, left, after, leaving, timing }) =>
   api.LockDue(num(now), num(used), left === null ? Base.Option.create_None() : Base.Option.create_Some(num(left)), num(after), leaving, timing)
+/** Whether an outline can stay open for longer with the rule `b` than with `a`. */
+export const looser = (a, b) => api.Looser(num(a.after), a.leaving, num(b.after), b.leaving)
 
 // ----- Time tracking -----
 
