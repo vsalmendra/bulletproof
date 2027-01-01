@@ -58,6 +58,19 @@ for (const name of ['Pixel 7', 'iPhone 15']) {
       await fits(page)
     })
 
+    test('larger and smaller text', async ({ page }) => {
+      const high = () => row(page, 'Milk').evaluate(e => e.getBoundingClientRect().height)
+      expect(await high()).toBe(44)
+      await button(page, 'Menu').tap()
+      for (let i = 0; i < 2; i++) await button(page, 'Smaller text').tap()
+      // There is still room for a finger.
+      expect(await high()).toBeCloseTo(44)
+      for (let i = 0; i < 7; i++) await button(page, 'Larger text').tap()
+      await expect(page.locator('#menu .size')).toContainText('200%')
+      expect(await high()).toBeGreaterThan(60)
+      await fits(page)
+    })
+
     test('a finger on a bullet: a tap, a rest and a move', async ({ page }) => {
       const hand = await finger(page)
       await hand.down(...await middle(row(page, 'Milk').locator('.handle')))
