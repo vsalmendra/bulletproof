@@ -177,6 +177,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Undo.dfy` | Undo on the log | Taking a step back gives what was there before it. A part of an item that someone else changed since then stays as it is. Redo gives back what undo took away |
 | `Sync.dfy` | Files on Google Drive | A device that reads the chosen files has every change. Removing old files never removes one that is needed |
 | `Vault.dfy` | Turning encryption on and off, and the ways to open an outline | The old folder is only removed when a copy of everything that was ever written to it was read back, and nobody can add to it any more. A folder that is encrypted never gets a readable file. Adding and removing passkeys and changing the password never takes away the password or the recovery code. A longer password never counts as weaker |
+| `Cost.dfy` | Not part of the app | How many rows are looked at, at worst. See below |
 | `Tree.dfy` | Not part of the app | Rows with depths are the same thing as trees |
 
 Nothing is assumed: there are no `assume` statements, axioms or external functions, and CI fails if one appears. There are a few run-time checks (`expect`), which stop the program instead of computing a wrong answer if a sequence has billions of elements.
@@ -190,6 +191,26 @@ What the proofs do not cover:
 - Whether the specifications say the right thing. For example, which part of a split item keeps the note is a choice, not a theorem.
 
 The tests in `test/` run the generated code on examples from other applications, and the whole app in a browser.
+
+## How long things take
+
+The outline is one list of items, so most commands look at every item once: n steps for n items. An outline of 4,000 items takes about 20 milliseconds for a command, and one of 16,000 about 100.
+
+`Cost.dfy` counts the rows that the basic functions look at, and proves bounds for the worst case. Dafny has no notion of time, so each count is a second function that makes the same choices as the first.
+
+| What | At worst |
+| --- | --- |
+| Whether a lock, a backup or a checkpoint is due | Constant |
+| The name of an item in the log | log n, by halving |
+| What is nested under an item | The number of items under it |
+| The path to an item | 2n, however deep it is |
+| Nesting of pasted lines | Two for each line |
+| Finding an item by its number | n, and it is proved that no smaller bound holds |
+
+So nearly every command is an exception to a bound of log n, because it begins with finding an item and ends with a new list. Changing that needs another way to hold the outline, such as a balanced tree. `test/cost.test.mjs` counts the steps of all commands in the generated code at two sizes, and fails if one grows faster than the outline. These do:
+
+- Mirrors: looking for the originals takes the number of mirrors times the number of items that have been mirrored or linked to.
+- Giving references to many items at once, for copying them as mirrors: that number times n.
 
 ## Working on it
 

@@ -2,6 +2,12 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.20.1 (2027-01-01)
+
+- Turning many items into something else, and copying many as mirrors, is much faster in large outlines.
+- Behind the scenes: proofs and tests of how long commands take.
+- Your data stays as it is.
+
 ## 0.20.0 (2027-01-01)
 
 - Markdown notes: type /markdown in an item and write or paste Markdown. It is shown with its headings, lists, tables and links.

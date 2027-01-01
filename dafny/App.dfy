@@ -569,13 +569,25 @@ module App {
   function SetKinds(d: Doc, b: nat, e: nat, top: nat, k: string): (r: Doc)
     requires Valid(d) && b <= e <= |d.items| && (k == "" || IsKind(k))
     ensures Valid(r) && |r.items| == |d.items|
+  {
+    // All at once, because changing them one by one would copy the outline each time.
+    var s := d.items;
+    var r := d.(items := seq(|s|, i requires 0 <= i < |s| =>
+      if b <= i < e && s[i].depth == top && !Mirror.IsMirror(s[i]) then WithKind(s[i], k) else s[i]));
+    assert Valid(r);
+    SetOriginals(r, b, e, top, k)
+  }
+
+  function SetOriginals(d: Doc, b: nat, e: nat, top: nat, k: string): (r: Doc)
+    requires Valid(d) && b <= e <= |d.items| && (k == "" || IsKind(k))
+    ensures Valid(r) && |r.items| == |d.items|
     decreases e - b
   {
     if b == e then d
-    else if d.items[b].depth != top then SetKinds(d, b + 1, e, top, k)
-    else
-      var j := match Mirror.TargetOf(d.items, b) case Some(j) => j case None => b;
-      SetKinds(SetItem(d, j, WithKind(d.items[j], k)), b + 1, e, top, k)
+    else if d.items[b].depth != top then SetOriginals(d, b + 1, e, top, k)
+    else match Mirror.TargetOf(d.items, b)
+      case Some(j) => SetOriginals(SetItem(d, j, WithKind(d.items[j], k)), b + 1, e, top, k)
+      case None => SetOriginals(d, b + 1, e, top, k)
   }
 
   function IsEmpty(s: seq<Item>, i: nat): bool

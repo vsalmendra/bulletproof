@@ -1,4 +1,5 @@
 include "Rows.dfy"
+include "Cost.dfy"
 
 // The log of changes.
 //
@@ -13,6 +14,7 @@ module History {
   import opened Rows
   import opened Text
   import Sort
+  import Cost
 
   // The number that an item has while the page is open, and its lasting name.
   datatype Name = Name(id: nat, uid: Uid)
@@ -50,25 +52,32 @@ module History {
 
   predicate ById(a: Name, b: Name) { a.id < b.id }
 
-  method FindName(s: seq<Name>, id: nat) returns (r: u32)
+  // Each step halves what is left, so a name is found in a logarithm of steps.
+  method FindName(s: seq<Name>, id: nat) returns (r: u32, ghost steps: nat)
     requires Named(s) && |s| < 0x8000_0000
     ensures r as int <= |s|
     ensures r as int < |s| ==> s[r].id == id
     ensures r as int == |s| ==> forall a :: a in s ==> a.id != id
+    ensures steps <= Cost.Log2(|s|) + 1
   {
     var n := Len(s);
     var a: u32, b: u32 := 0, n;
+    steps := 0;
     while a < b
       invariant a <= b <= n
+      invariant steps + (if a < b then Cost.Log2((b - a) as int) + 1 else 0) <= Cost.Log2(|s|) + 1
       invariant forall k :: 0 <= k < a as int ==> s[k].id < id
       invariant forall k :: b as int <= k < |s| ==> s[k].id >= id
       decreases b - a
     {
       var m := (a + b) / 2;
+      steps := steps + 1;
+      ghost var half := (b - a) as int / 2;
       if s[m].id < id { a := m + 1; } else { b := m; }
+      Cost.Log2Grows((b - a) as int, half);
     }
-    if a < n && s[a].id == id { return a; }
-    return n;
+    if a < n && s[a].id == id { return a, steps; }
+    return n, steps;
   }
 
   // Names for the rows of an outline. Items that have none get new ones.
@@ -97,7 +106,7 @@ module History {
       invariant forall x, y :: x in new_.Seq() && y in new_.Seq() && (x.uid == y.uid || x.id == y.id) ==> x == y
       invariant Sort.Different(new_.Seq())
     {
-      var f := FindName(l.names, s[i].id);
+      var f, _ := FindName(l.names, s[i].id);
       if f as int < |l.names| {
         a[i] := l.names[f].uid;
         assert Name(s[i].id, a[i]) == l.names[f];
@@ -771,7 +780,7 @@ module History {
     requires Good(from) && Good(to)
   {
     expect |from.names| < 0x8000_0000, "too many items";
-    var f := FindName(from.names, id);
+    var f, _ := FindName(from.names, id);
     if f as int == |from.names| { return None; }
     var n := Len(to.names);
     var i: u32 := 0;
