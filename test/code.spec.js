@@ -1,10 +1,13 @@
 // Code blocks: colours, and diagrams.
 import { test, expect } from './page.js'
 
+// To block them, Playwright runs a script in every frame, which one with a sandbox refuses.
+test.use({ serviceWorkers: 'allow' })
+
 const block = page => page.locator('#outline .row.k-code')
 async function code(page, name, text) {
   page.on('pageerror', e => { throw e })
-  page.on('console', m => { if (m.type() === 'error') throw new Error(m.text()) })
+  page.on('console', m => { if (m.type() === 'error' && !m.text().includes('https://example.com/refused')) throw new Error(m.text()) })
   await page.goto('/')
   await page.locator('#outline .text').first().click()
   await page.keyboard.type(`${name} /code`)
@@ -37,6 +40,13 @@ test('Mermaid becomes a diagram', async ({ page }) => {
   const image = block(page).locator('.shown img')
   await expect(image).toBeVisible({ timeout: 15000 })
   await expect.poll(() => image.evaluate(i => i.naturalWidth)).toBeGreaterThan(50)
+  // The library cannot reach the app or other sites.
+  const inner = page.frames().find(f => f.parentFrame()?.url().endsWith('/diagram.html'))
+  expect(await inner.evaluate(async () => {
+    const no = f => { try { f(); return false } catch { return true } }
+    const sent = await fetch('https://example.com/refused').catch(() => 'refused')
+    return [self.origin, typeof mermaid, no(() => parent.document), no(() => top.document), no(() => localStorage.length), no(() => indexedDB.open('x').result), sent]
+  })).toEqual(['null', 'object', true, true, true, true, 'refused'])
   // What is wrong with it is said, and the code stays.
   await image.click()
   await page.keyboard.press('Control+A')
