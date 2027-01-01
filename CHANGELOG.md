@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.25.1 (2027-01-01)
+
+- Diagrams are drawn in a sandbox: the library that draws them cannot reach your outlines or send anything. Nothing happens to your data.
+
 ## 0.25.0 (2027-01-01)
 
 - A page about protecting your Google account: what to turn on, and where to see the devices that are signed in. It is under the cloud in the bar. Nothing happens to your data.

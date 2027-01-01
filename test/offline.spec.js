@@ -93,6 +93,22 @@ test('it opens without a connection, with the outline', async ({ page, context, 
   await expect(again.getByRole('heading', { level: 1 })).toHaveText('Privacy policy')
 })
 
+test('a diagram is drawn without a connection, after the first one', async ({ page, context, site }) => {
+  await open(page, site)
+  await page.locator('#outline .text').first().click()
+  await page.keyboard.type('mermaid /code')
+  await page.keyboard.press('Enter')
+  await page.keyboard.insertText('graph TD\n  A --> B')
+  await page.locator('#add').click()
+  await expect(page.locator('#outline .shown img')).toBeVisible({ timeout: 15000 })
+  await page.waitForTimeout(1500)
+  site.down = true
+  await page.close()
+  const again = await context.newPage()
+  await again.goto(site.url)
+  await expect(again.locator('#outline .shown img')).toBeVisible({ timeout: 15000 })
+})
+
 test('opening it shows the newest version at once', async ({ page, site }) => {
   await open(page, site)
   for (const n of ['1', '2', '3']) {

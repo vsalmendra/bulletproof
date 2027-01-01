@@ -13,7 +13,7 @@ let frame = null // a promise of the frame that draws
 let asked = 0
 const answers = new Map()
 addEventListener('message', e => {
-  if (e.origin === location.origin && answers.has(e.data?.diagram)) { answers.get(e.data.diagram)(e.data); answers.delete(e.data.diagram) }
+  if (e.origin === location.origin && e.source !== window && answers.has(e.data?.diagram)) { answers.get(e.data.diagram)(e.data); answers.delete(e.data.diagram) }
 })
 const start = () => new Promise((yes, no) => {
   const f = el('iframe', { src: 'diagram.html', className: 'drawing', tabIndex: -1, title: 'Diagrams' })

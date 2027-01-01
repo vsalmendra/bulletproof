@@ -190,7 +190,7 @@ Nothing is assumed: there are no `assume` statements, axioms or external functio
 What the proofs do not cover:
 
 - Dafny itself: the verifier, the translation to JavaScript, its runtime library and bignumber.js.
-- The diagrams, which are drawn by Mermaid. It runs in a frame of its own that cannot send anything, and the app shows the result as an image.
+- The diagrams, which are drawn by Mermaid. It runs in a frame with a sandbox, which cannot reach the app or what is stored, and cannot send anything, and the app shows the result as an image.
 - The ciphers, which are from the noble libraries, and that the files on Google Drive and in the browser are what the app wrote there.
 - `web/`, the handwritten JavaScript for drawing, keys, the clipboard, storage and files. That only one tab can add the next change relies on the browser's database, and that only one device can, on Google Drive refusing an id that is taken. `web/core.js` replaces one function of Dafny's runtime (joining sequences), because the original fails on long texts.
 - Whether the specifications say the right thing. For example, which part of a split item keeps the note is a choice, not a theorem.
