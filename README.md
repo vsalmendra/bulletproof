@@ -122,6 +122,7 @@ In a folder, each file is a change, or a checkpoint with everything so far.
 
 - Files are never edited. Each names the id of the next one. Google accepts an id only once, so one device can write the next change, and the others read it first. If two devices change the same item, the one that saves later wins for that item.
 - A few seconds after a change it is sent, and every half minute the page looks for changes of other devices. Changes in outlines that are not open, which had to wait for a connection, are sent too.
+- If the folder has less than this browser has already seen there, because files were deleted or an old state was put back, the app says so and offers to save everything again. Changes wait in the browser until then. A browser that never saw the newer state cannot tell.
 - Files that a checkpoint has made unnecessary go to Drive's trash after 30 days.
 - The app asks for the `drive.file` permission, which only covers files that it made. Nothing is loaded from Google before you connect.
 - Without a server, Google gives access for an hour at a time. After that a banner reminds you to reconnect, and changes stay in the browser until then. "Later" hides it for an hour.

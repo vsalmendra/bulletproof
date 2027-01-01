@@ -109,6 +109,8 @@ export function toRead(files, have) {
   const [r, top, enough] = S.ToRead(toFiles(files), num(have))
   return { files: named(files, r), top: top.toNumber(), enough }
 }
+/** Whether the files have less than everything up to `have`. */
+export const older = (files, have) => S.Older(toFiles(files), num(have))
 /** Files that are not needed any more, at most `max`. */
 export const toRemove = (files, minAge, max) => named(files, S.ToRemove(toFiles(files), num(minAge), num(max)))
 /** Files with a number that another file has too. */

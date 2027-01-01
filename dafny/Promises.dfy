@@ -149,6 +149,11 @@ module Promises {
     ensures Sync.Complete(s, top) ==> enough
   { r, top, enough := Sync.ToRead(s, have); }
 
+  // The app says so if Google Drive has less than this device has seen there.
+  method NoticesOldFiles(s: seq<Sync.File>, have: nat) returns (less: bool)
+    ensures less <==> forall top: nat :: top >= have ==> !Sync.Complete(s, top)
+  { less := Sync.Older(s, have); }
+
   method RemovesNothingNeeded(s: seq<Sync.File>, minAge: nat, max: nat) returns (r: seq<Sync.File>)
     ensures forall f :: f in r ==> f in s
     ensures forall t: seq<Sync.File>, top ::

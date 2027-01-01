@@ -350,6 +350,13 @@ test('changing the password, and turning encryption off', async ({ browser }) =>
   await shows(two, ['secret one', 'secret two'])
   await saved(two)
 
+  // An old list of passwords that is put back is replaced.
+  const list = drive.all.find(f => f.name.startsWith('keys')), now = structuredClone(list)
+  list.name = 'keys 1.json'
+  list.content.about.n = 1
+  await page.reload()
+  await expect.poll(() => drive.all.filter(f => f.name.startsWith('keys')).map(f => [f.name, f.content])).toEqual([[now.name, now.content]])
+
   await menu(page, 'Turn off encryption…')
   await page.getByLabel('Password or recovery code').fill(NEXT)
   await press(page, 'Turn off')

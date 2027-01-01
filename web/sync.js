@@ -25,6 +25,7 @@ const SEALED = 2 // of encrypted ones, and of the last file of a folder
 const SOON = 4000 // after a change, so that typing makes few files
 const OFTEN = 30000 // between looks for the changes of others
 const DAY = 86400000
+const AGAIN = 60000 // until a second look, in case a list from Google was not complete
 const KEEP = 30 * DAY // how long files stay that a checkpoint has made unnecessary
 
 const keyOf = id => `${baseOf(id)}.sync`
@@ -174,6 +175,10 @@ function makeWork(id, data, flush, share, convert) {
     if (data.vault && keysIn(all)[0]?.n > data.vault.about.n) {
       const about = await locks(all)
       if (about.id === data.vault.id) await data.setLocks(about)
+    } else if (data.vault && !(keysIn(all)[0]?.n >= data.vault.about.n)) {
+      // An older list was put back, or the newest was deleted. An old password must not work again.
+      await writeKeys(folder, data.vault.about)
+      for (const old of keysIn(all)) await drive.remove(old.id)
     }
     const now = Math.max(0, ...files.map(f => f.at)) // the clock here may be wrong
     for (const f of files) f.age = now - f.at
@@ -195,9 +200,12 @@ function makeWork(id, data, flush, share, convert) {
       const file = await drive.read(f.id)
       if (file) await data.take([check(file).versions], {})
     }
-    const checkpoint = Math.max(0, ...files.filter(f => f.whole).map(f => f.n))
-    await data.set({ ...await data.state(), checkpoint })
-    looked = Date.now()
+    const checkpoint = Math.max(0, ...files.filter(f => f.whole).map(f => f.n)), known = await data.state()
+    // Less than what this device has seen there before.
+    const old = log.older(files, known.n), since = old ? known.old ?? Date.now() : undefined
+    await data.set({ ...known, checkpoint, old: since })
+    if (old && Date.now() - since >= AGAIN) throw new DriveError('old', 'Google Drive has an older state of this outline than this browser.')
+    looked = Date.now() - (old ? DAY - AGAIN : 0)
     return files
   }
 
@@ -254,13 +262,25 @@ function makeWork(id, data, flush, share, convert) {
     }
   }
 
+  const writeWhole = (state, versions) => drive.newName().then(id => drive.write({ id, name: `checkpoint ${state.n}.json`, parents: [state.folder] },
+    wrap(data.vault, state.folder, 'checkpoint', { n: state.n, next: state.next }, { versions })))
+  /** Writes everything that is known here, after files got lost. */
+  async function repair() {
+    await flush()
+    await enter()
+    const state = await data.state()
+    await writeWhole(state, await data.everything())
+    await data.sent({ checkpoint: state.n, versions: 0, old: undefined })
+    looked = 0
+  }
+
   async function tidy(files) {
     const state = await data.state()
     if (log.checkpointDue(state.n - state.checkpoint, state.versions ?? 0, state.size ?? 0)) {
       const versions = await data.everything()
       await data.sent({ size: versions.length })
       if (log.checkpointDue(state.n - state.checkpoint, state.versions ?? 0, versions.length)) {
-        await drive.write({ id: await drive.newName(), name: `checkpoint ${state.n}.json`, parents: [state.folder] }, wrap(data.vault, state.folder, 'checkpoint', { n: state.n, next: state.next }, { versions }))
+        await writeWhole(state, versions)
         await data.sent({ checkpoint: state.n, versions: 0 })
       }
     }
@@ -364,7 +384,7 @@ function makeWork(id, data, flush, share, convert) {
     await tidy(files)
   }
 
-  return { entry, token, drive, round, move, locks, changeLocks, hideName, lookAgain() { looked = 0 } }
+  return { entry, token, drive, round, move, repair, locks, changeLocks, hideName, lookAgain() { looked = 0 } }
 }
 
 /** Keeps the outline of this tab and Google Drive in agreement. `changed()` is
@@ -398,7 +418,7 @@ export function makeSync(data, flush, changed, convert) {
       if (!e.kind) console.error(e)
       if (e.kind === 'missing' || e.kind === 'gone') work.lookAgain() // at the whole folder
       if (e.kind === 'sign-in') tokens.drop(entry().account)
-      share({ state: ['offline', 'sign-in', 'gone', 'locked', 'readable'].includes(e.kind) ? e.kind : 'problem', message: e.message || String(e) })
+      share({ state: ['offline', 'sign-in', 'gone', 'locked', 'readable', 'old'].includes(e.kind) ? e.kind : 'problem', message: e.message || String(e) })
     }).finally(() => {
       running = null
       if (again) { again = false; soon() }
@@ -514,6 +534,8 @@ export function makeSync(data, flush, changed, convert) {
     move: vault => alone(() => work.move(vault)),
     changeLocks: f => alone(() => work.changeLocks(f)),
     hideName: on => alone(() => work.hideName(on)),
+    /** Writes the outline again, after files on Google Drive got lost. */
+    repair: () => alone(() => work.repair()),
     /** Saves an outline whose folder was deleted to a new one. */
     async saveAgain() {
       const folder = await drive.newName(), make = await drive.newName()
