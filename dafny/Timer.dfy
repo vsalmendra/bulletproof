@@ -1273,6 +1273,23 @@ module Timer {
     if i == |s| then [] else (if Flag(s[i], PinKey()) then [DropKey(s[i].id, PinKey())] else []) + Unpin(s, i + 1)
   }
 
+  // A number above `seed` and all references, so that it and those after it
+  // are new. Looking once is enough for any number of items.
+  function AboveRefs(s: seq<Item>, i: nat, seed: nat): (r: nat)
+    requires i <= |s|
+    ensures r >= seed
+    ensures forall k :: i <= k < |s| && Digits(Value(s[k], RefKey())).Some? ==> Digits(Value(s[k], RefKey())).value < r
+    decreases |s| - i
+  {
+    if i == |s| then seed
+    else AboveRefs(s, i + 1, match Digits(Value(s[i], RefKey())) case Some(n) => (if n >= seed then n + 1 else seed) case None => seed)
+  }
+
+  lemma NewRef(s: seq<Item>, seed: nat, n: nat, k: nat)
+    requires n >= AboveRefs(s, 0, seed) && k < |s|
+    ensures Value(s[k], RefKey()) != NatText(n)
+  { NatRoundTrip(n); }
+
   // Gives references to the items of a run that have none.
   function Refs(s: seq<Item>, top: nat, i: nat, e: nat, seed: nat): seq<Change>
     requires i <= e <= |s|
@@ -1281,9 +1298,7 @@ module Timer {
     if i == e then []
     else if s[i].depth != top || Mirror.IsMirror(s[i]) || Value(s[i], RefKey()) != "" then Refs(s, top, i + 1, e, seed)
     else
-      var ref := FreshRef(s, seed, |s|);
-      [PutKey(s[i].id, RefKey(), ref)]
-      + Refs(s, top, i + 1, e, (match Digits(ref) case Some(n) => n case None => seed) + 1)
+      [PutKey(s[i].id, RefKey(), NatText(seed))] + Refs(s, top, i + 1, e, seed + 1)
   }
 
   // Commands about an item apply to the original in case of a mirror.
@@ -1367,8 +1382,8 @@ module Timer {
        case None =>
          // The item need not be on the page.
          var i := IndexOf(s, x);
-         if i == |s| then t else Record(t, Refs(s, s[i].depth, i, i + 1, now))
-       case Some((b, e)) => Record(t, Refs(s, s[b].depth, b, e, now)))
+         if i == |s| then t else Record(t, Refs(s, s[i].depth, i, i + 1, AboveRefs(s, 0, now)))
+       case Some((b, e)) => Record(t, Refs(s, s[b].depth, b, e, AboveRefs(s, 0, now))))
     case OpenDay(day) => Calendar.OpenDay(t, day)
     case Track(id, wall) => StartTracking(t, id, wall, now)
     case Pause(wall) => StopTracking(t, wall, now)
