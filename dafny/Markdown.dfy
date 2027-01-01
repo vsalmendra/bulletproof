@@ -197,9 +197,27 @@ module Markdown {
 
   // ----- Texts as they are -----
 
-  // Writes a text so that nothing in it means anything.
+  // A text is written so that nothing in it means anything, with a backslash
+  // before what would. An exclamation mark only means something before a bracket,
+  // and `&` only in other applications.
+  function Escaped(c: char): string { if c in "\\`*_~[]<&" then ['\\', c] else [c] }
+
   function Plain(t: string): string
-  { if |t| == 0 then "" else (if Special(t[0]) then ['\\', t[0]] else [t[0]]) + Plain(t[1..]) }
+  { if |t| == 0 then "" else Escaped(t[0]) + Plain(t[1..]) }
+  by method {
+    var r := seq(|t|, i requires 0 <= i < |t| => Escaped(t[i]));
+    PlainConcat(t);
+    return Concat(r);
+  }
+
+  lemma PlainConcat(t: string)
+    ensures Concat(seq(|t|, i requires 0 <= i < |t| => Escaped(t[i]))) == Plain(t)
+  {
+    if |t| > 0 {
+      PlainConcat(t[1..]);
+      assert seq(|t|, i requires 0 <= i < |t| => Escaped(t[i]))[1..] == seq(|t[1..]|, i requires 0 <= i < |t[1..]| => Escaped(t[1..][i]));
+    }
+  }
 
   lemma PlainIsPlain(s: string, i: nat, t: string, r: Out)
     requires i <= |s| && s[i..] == Plain(t)
@@ -207,15 +225,16 @@ module Markdown {
     decreases |t|
   {
     if |t| == 0 { assert i == |s|; return; }
-    var w := if Special(t[0]) then ['\\', t[0]] else [t[0]];
+    var w := Escaped(t[0]);
     assert s[i] == s[i..][0] == w[0];
     assert t == [t[0]] + t[1..];
-    if Special(t[0]) {
+    if |w| == 2 {
       assert s[i + 1] == s[i..][1] == t[0];
       assert s[i + 2..] == s[i..][2..] == Plain(t[1..]);
       PlainIsPlain(s, i + 2, t[1..], Add1(r, t[0]));
     } else {
       assert s[i + 1..] == s[i..][1..] == Plain(t[1..]);
+      if i + 1 < |s| { assert s[i + 1] == s[i + 1..][0] == Escaped(t[1..][0])[0] != '['; }
       PlainIsPlain(s, i + 1, t[1..], Add1(r, t[0]));
     }
   }
@@ -262,7 +281,7 @@ module Markdown {
   predicate Ruled(s: string, i: nat, c: char, n: nat)
     requires i <= |s|
     decreases |s| - i
-  { if i == |s| then n >= 3 else (s[i] == c || IsBlank(s[i])) && Ruled(s, i + 1, c, if s[i] == c then n + 1 else n) }
+  { if i == |s| then n >= 3 else if s[i] != c && !IsBlank(s[i]) then false else Ruled(s, i + 1, c, if s[i] == c then n + 1 else n) }
 
   // Whether a line only has characters of a table's second line.
   predicate Dashes(s: string) { '-' in s && '|' in s && forall i :: 0 <= i < |s| ==> s[i] in "|-: \t" }
@@ -330,7 +349,7 @@ module Markdown {
         State(Flush(st).out, Fence(c, run - a, Trim(ToText(body)), at, col, Empty))
       else if heading then
         State(Push(Flush(st).out, Part("h", run - a, false, at, Styled_(Trim(body[..TextEnd(body, '#')]), ItemOf(0, "", "", false)))), Closed)
-      else if st.open.Writing? && st.open.kind == "p" && c in "=-" && SkipBlank(s, run) == |s| then
+      else if st.open.Writing? && st.open.kind == "p" && c in "=-" && run - a > 1 && SkipBlank(s, run) == |s| then
         Flush(st.(open := st.open.(kind := "h", n := if c == '=' then 1 else 2, col := 0)))
       else if st.open.Writing? && st.open.kind == "p" && Dashes(s) && st.open.text.Push? && st.open.text.rest.Empty? && '|' in st.open.text.top then
         st.(open := Grid(st.open.at, st.open.col, Push(Push(Push(Push(Empty, st.open.text.top), "\n"), s[a..]), "\n")))

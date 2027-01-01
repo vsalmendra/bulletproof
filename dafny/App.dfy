@@ -2,6 +2,7 @@ include "Edits.dfy"
 include "View.dfy"
 include "Kinds.dfy"
 include "Paste.dfy"
+include "Document.dfy"
 include "Mirror.dfy"
 include "Board.dfy"
 
@@ -16,6 +17,7 @@ module App {
   import opened View
   import Find = Search
   import Paste
+  import Document
   import Format
   import Opml
   import Mirror
@@ -506,6 +508,7 @@ module App {
     | AddIn(id: nat)
     | SetBoard(id: nat, on: bool)
     | Paste(id: nat, a: nat, b: nat, own: string, html: string, plain: string)
+    | PasteRaw(id: nat, a: nat, b: nat, plain: string)
     | Replace(items: seq<Item>)
     // Looking around.
     | ZoomTo(to: Option<nat>)
@@ -957,7 +960,9 @@ module App {
     case AddIn(id) => var i := IndexOf(s, id); if i < |s| then OnAddIn(a, i) else a
     case SetBoard(id, on) => var i := IndexOf(s, id); if i < |s| then Commit(a, SetItem(a.doc, i, Board.WithBoard(s[i], on)), a.cursor, NoGroup) else a
     case Paste(id, from, to, own, html, plain) =>
-      var i := IndexOf(s, id); if i < |s| then OnPaste(a, i, from, to, Paste.Parse(own, html, plain)) else a
+      var i := IndexOf(s, id); if i < |s| then OnPaste(a, i, from, to, Document.Parse(own, html, plain)) else a
+    case PasteRaw(id, from, to, plain) =>
+      var i := IndexOf(s, id); if i < |s| then OnPaste(a, i, from, to, Document.Raw(plain)) else a
     case Replace(items) => OnReplace(a, items)
     case ZoomTo(to) =>
       a.(zoom := match to case None => None case Some(id) => Some(Mirror.OwnId(s, id)), at := [], query := "", group := NoGroup,
@@ -994,7 +999,7 @@ module App {
     ensures Step(Step(a, c), Command.Undo).doc == a.doc
   {
     hide AddRows, Edits.Delete, Edits.Duplicate, Edits.Indent, Edits.Outdent, Edits.MoveUp, Edits.MoveDown,
-         MoveNextTo, Join, Split, SetDone, PasteAt, OnScreenNow, Paste.Parse, IsValidRestore, Valid;
+         MoveNextTo, Join, Split, SetDone, PasteAt, OnScreenNow, Document.Parse, Document.Raw, IsValidRestore, Valid;
     var r := Step(a, c);
     assert |r.past| > 0 && r.past[|r.past| - 1].doc == a.doc;
   }
@@ -1113,6 +1118,33 @@ module App {
     match RunOf(a, x, y)
     case None => None
     case Some((b, e)) => var top := MirrorsOf(a.doc.items, b, e, 0); Some(Clip(Opml.Write(top), Paste.ToHtml(top), Paste.ToPlain(top)))
+  }
+
+  // Items as a Markdown document.
+  function CopyMarkdown(a: State, x: nat, y: nat): Option<string>
+    requires Good(a)
+  {
+    match RunOf(a, x, y)
+    case None => None
+    case Some((b, e)) =>
+      BlockLoose(a.doc.items, b, e);
+      ShiftLoose(a.doc.items[b..e], 0);
+      Some(Document.Export(Shift(a.doc.items[b..e], 0)))
+  }
+
+  // The page that is open, with everything in it, or the whole outline.
+  function PageMarkdown(a: State): string
+    requires Good(a)
+  {
+    var s := a.doc.items;
+    match PageRoot(a)
+    case None => Document.Export(s)
+    case Some(i) =>
+      BlockLoose(s, i, End(s, i));
+      ShiftLoose(s[i..End(s, i)], 0);
+      var page := Shift(s[i..End(s, i)], 0);
+      assert Clean(page) by { assert forall k :: 0 <= k < |page| ==> page[k] == s[i + k].(depth := page[k].depth); forall k | 0 <= k < |page| ensures CleanItem(page[k]) { assert CleanItem(s[i + k]); } }
+      Document.ExportPage(page)
   }
 
   // A part of one text.

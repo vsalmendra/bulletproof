@@ -516,6 +516,17 @@ const actions = {
     clearTimeout(mirrorWait)
     mirrorWait = setTimeout(() => clearNotice('mirror'), 5000)
   },
+  copyMarkdown() {
+    syncCursor()
+    const t = target(), plain = t && core.copyMarkdown(state, ...t)
+    if (!plain) return
+    mirrorClip = { plain }
+    const done = document.execCommand('copy')
+    mirrorClip = null
+    notice('mirror', done ? 'Copied as Markdown.' : 'This could not be copied.', [])
+    clearTimeout(mirrorWait)
+    mirrorWait = setTimeout(() => clearNotice('mirror'), 5000)
+  },
   undo() { lastTyped = 0; if (cutClip) { pastedClip = cutClip; cutClip = null } turn(cmd.undo(), 'undo', core.canUndo(state)) },
   redo() { lastTyped = 0; turn(cmd.redo(), 'redo', core.canRedo(state)) },
   note() {
@@ -627,6 +638,7 @@ const slash = [
   ...atSide ? [] : [['Open at the side', 'split pane second', () => openSide(shown.cursor.id)]],
   ['Duplicate', 'copy', () => actions.duplicate()],
   ['Copy as mirror', '', () => actions.copyMirror()],
+  ['Copy as Markdown', 'export', () => actions.copyMarkdown()],
   ['Mirror of an item', 'insert', () => insert('((')],
   ['Link to an item', 'insert', () => insert('[[')],
   ['Copy link', 'address', () => actions.copyLink()],
@@ -1052,7 +1064,7 @@ let mirrorWait = 0
 const give = (e, clip) => {
   e.preventDefault()
   e.clipboardData.setData('text/plain', clip.plain)
-  e.clipboardData.setData('text/html', clip.html)
+  if (clip.html) e.clipboardData.setData('text/html', clip.html)
   if (clip.own) e.clipboardData.setData(OWN, clip.own)
 }
 
@@ -1077,10 +1089,17 @@ function copyOut(e, cut) {
 document.addEventListener('copy', e => copyOut(e, false))
 document.addEventListener('cut', e => copyOut(e, true))
 
+// Ctrl+Shift+V pastes a text as it is. The browser does not tell it in the event.
+let rawPaste = false
+document.addEventListener('keydown', e => { rawPaste = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v' }, true)
+document.addEventListener('keyup', () => { rawPaste = false }, true)
+
 document.addEventListener('paste', e => {
   if (reading || e.target.closest?.('#search, .pane, .note, dialog, select')) return
   const data = e.clipboardData
-  const parts = [data.getData(OWN), data.getData('text/html'), data.getData('text/plain')]
+  const raw = rawPaste && !!data.getData('text/plain').trim()
+  const parts = [raw ? '' : data.getData(OWN), raw ? '' : data.getData('text/html'), data.getData('text/plain')]
+  const paste = (id, a, b) => raw ? cmd.pasteRaw(id, a, b, parts[2]) : cmd.paste(id, a, b, ...parts)
   if (!parts.some(Boolean)) return
   e.preventDefault()
   lastTyped = 0
@@ -1089,14 +1108,14 @@ document.addEventListener('paste', e => {
   try {
     const p = pageCursor()
     // An address that is pasted over a text becomes its link.
-    if (p && p.a !== p.b && /^(https?:\/\/|mailto:)\S+$/.test(parts[2].trim()) && !/^https?:\/\/\S+$/.test(p.box.textContent.slice(p.a, p.b))) {
+    if (!raw && p && p.a !== p.b && /^(https?:\/\/|mailto:)\S+$/.test(parts[2].trim()) && !/^https?:\/\/\S+$/.test(p.box.textContent.slice(p.a, p.b))) {
       return style(`a:${parts[2].trim()}`)
     }
-    if (p && pasteLink(p, parts[2].trim())) return
-    if (p) return run(cmd.paste(p.id, p.from, p.pos, ...parts))
+    if (!raw && p && pasteLink(p, parts[2].trim())) return
+    if (p) return run(paste(p.id, p.from, p.pos))
     if (!shown.cursor) state = core.step(state, cmd.addLast())
     const c = core.getCursor(state)
-    run(cmd.paste(c.id ?? c.head, 1e9, 1e9, ...parts))
+    run(paste(c.id ?? c.head, 1e9, 1e9))
   } catch (error) {
     console.error(error)
     notice('paste', 'This could not be pasted. Nothing was changed.', [['Close', () => {}]])
@@ -1372,6 +1391,7 @@ function rowMenu(id, anchor) {
     { label: 'Duplicate', keys: keys('Alt+Shift+D', '⌘⇧D'), act: () => run(cmd.duplicate(...t)) },
     { label: 'Copy link', act: () => { run(cmd.setCursor({ id, field: 'text', pos: 0 })); actions.copyLink() } },
     { label: 'Copy as mirror', keys: keys('Alt+Shift+M', '⌘⇧M'), act: () => { run(cmd.setCursor(picked.has(id) ? shown.cursor : { id, field: 'text', pos: 0 })); actions.copyMirror() } },
+    { label: 'Copy as Markdown', act: () => { run(cmd.setCursor(picked.has(id) ? shown.cursor : { id, field: 'text', pos: 0 })); actions.copyMarkdown() } },
     '-',
     { label: 'Delete', keys: keys('Ctrl+Shift+⌫', '⌘⇧⌫'), act: () => run(cmd.delete(...t)) },
   ])
@@ -1386,6 +1406,7 @@ $('more').onclick = () => {
     { label: 'Download backup', act: download },
     ...outlines.all.length > 1 ? [{ label: 'Download all outlines', act: () => downloadAll().catch(failed) }] : [],
     ...on && !reading ? [{ label: 'Restore from backup…', act: () => $('file').click() }] : [],
+    ...on ? [{ label: 'Download as Markdown', act: downloadMarkdown }] : [],
     el('label', {}, 'Offer a backup', every),
     { label: on ? 'Google Drive…' : 'Connect Google Drive', act: on ? showDrive : connectDrive },
     ...on ? locking.menu() : [],
@@ -1429,7 +1450,7 @@ function showHelp() {
     ['Search: completed, with a note', 'is:complete, has:note'], ['Search: somewhere under an item', 'shop > milk'],
     ['Bold, italic, underline', keys('Ctrl+B, I, U', '⌘B, I, U')], ['Strikethrough, code', keys('Ctrl+Shift+X, C', '⌘⇧X, C')],
     ['Highlight', keys('Ctrl+Shift+H', '⌘⇧H')], ['Link', keys('Ctrl+K', '⌘K')], ['Tag, person', '#, @'],
-    ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Link to an item', '[[ and its text'], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
+    ['Copy as mirror', keys('Alt+Shift+M', '⌘⇧M')], ['Mirror of an item', '(( and its text'], ['Link to an item', '[[ and its text'], ['Paste as it is', keys('Ctrl+Shift+V', '⌘⇧V')], ['Mirror by dragging', keys('Alt', '⌥') + ' + drag'],
     ['Track time, or stop', 'Space (when not typing)'], ['Interruption', 'I (when not typing)'],
     ['Show or hide completed', keys('Ctrl+O', '⌘O')], ['Undo, redo', keys('Ctrl+Z, Ctrl+Y', '⌘Z, ⌘⇧Z')],
   ]
@@ -1448,7 +1469,7 @@ function showReleases() {
 // ----- Backup and restore -----
 
 function saveFile(name, data) {
-  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: name.endsWith('.json') ? 'application/json' : 'text/x-opml' }))
+  const url = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], { type: name.endsWith('.json') ? 'application/json' : name.endsWith('.md') ? 'text/markdown' : 'text/x-opml' }))
   el('a', { href: url, download: name }).click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
@@ -1457,6 +1478,13 @@ const today = () => { const d = new Date(); return [d.getFullYear(), d.getMonth(
 function download() {
   if (!drive.sealed) return saveBackup()
   askKind('Download backup', 'The encrypted file opens only in this app, with the password that the outline has now, or its recovery code.', saveBackup)
+}
+/** Saves the page that is open, or the whole outline. */
+function downloadMarkdown() {
+  const name = shown.title ? nameOf(shown.title).replace(/[\\/:*?"<>|\u0000-\u001f]/g, ' ').trim().slice(0, 80) : ''
+  const save = () => saveFile(`${name || `bulletproof-${today()}`}.md`, core.pageMarkdown(state))
+  if (!drive.sealed) return save()
+  ask('Download as Markdown', el('p', { textContent: 'The file is not encrypted. Anyone who gets it can read it.' }), [['Cancel', null], ['Download', save, true]])
 }
 /** Asks whether a download is encrypted. `done(sealed)` gets the answer. */
 function askKind(title, text, done, cancel) {

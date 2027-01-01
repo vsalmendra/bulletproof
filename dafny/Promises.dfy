@@ -1,4 +1,5 @@
 include "Markdown.dfy"
+include "Document.dfy"
 include "Timer.dfy"
 include "History.dfy"
 include "Undo.dfy"
@@ -24,7 +25,7 @@ include "Highlight.dfy"
 // Code: Edits.Move Mirror.TakePlace Mirror.Stand Format.Apply Format.Pieces Kinds.WithKind Board.Beside Calendar.Find
 // Code: Links.Backlinks Links.RefIn Reminders.All Reminders.Due Entries.Report Highlight.Tokens Markdown.Inline Markdown.Plain Markdown.Read
 // Code: Undo.Back Versions.Merge Versions.Replay View.OnScreenRows Paste.Level Vault.Next Vault.After Vault.Meet
-// Code: Vault.AddPasskey Vault.RemovePasskey Vault.SetPassword Search.Parse Timer.Overtime Text.Segments Links.Sign
+// Code: Document.TextOf Vault.AddPasskey Vault.RemovePasskey Vault.SetPassword Search.Parse Timer.Overtime Text.Segments Links.Sign
 module Promises {
   import opened Base
   import opened Text
@@ -43,6 +44,7 @@ module Promises {
   import Entries
   import Highlight
   import Markdown
+  import Document
   import Versions
   import History
   import Rows
@@ -245,6 +247,11 @@ module Promises {
     ensures var r := Mirror.TakePlace(before, d, j, k).items; var e := End(before.items, j);
             |r| == |d.items| + (e - j - 1) && Mirror.Plain(r[k..k + (e - j)]) == Mirror.Plain(before.items[j..e])
   { Mirror.TakePlaceKeeps(before, d, j, k); }
+
+  // A text is the same after it was exported and imported, with or without styles.
+  lemma ExportKeepsTheText(x: Item)
+    ensures Markdown.Inline(Document.TextOf(x), 0, Empty, Markdown.Nothing()).text.Seq() == x.text
+  { assert Document.Reading(Document.TextOf(x)) == x.text; }
 
   lemma PlainTextHasNoMarkdown(t: string)
     ensures var r := Markdown.Inline(Markdown.Plain(t), 0, Empty, Markdown.Nothing()); r.text.Seq() == t && r.marks == []
