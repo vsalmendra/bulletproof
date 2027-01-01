@@ -1679,7 +1679,8 @@ function showDrive() {
   ask('Google Drive', el('div', {},
     el('p', { textContent: `${$('drive').title.replace(/\.$/, '')}${account ? ` (${account})` : ''}.` }),
     url && el('p', {}, el('a', { href: url, target: '_blank', rel: 'noopener', textContent: 'Open the folder' })),
-    el('p', { textContent: 'Do not change the files there. Those that are no longer needed are removed after 30 days.' })),
+    el('p', { textContent: 'Do not change the files there. Those that are no longer needed are removed after 30 days.' }),
+    el('p', {}, el('a', { href: 'about.html#google', textContent: 'Protect your Google account' }))),
   [state === 'sign-in' ? ['Reconnect', connectDrive] : ['Save now', () => drive.sync()], ['Close', null, true]])
 }
 
