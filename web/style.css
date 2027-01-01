@@ -496,6 +496,45 @@ dialog .actions button:disabled { opacity: .5; cursor: default; }
 .shown .wrong { margin: 6px 0 0; color: var(--soft); font-size: 13px; }
 .note:focus ~ .shown { display: none; }
 .note:not(:focus):has(~ .shown) { position: absolute; width: 1px; height: 1px; padding: 0 !important; margin: 0 !important; opacity: 0; pointer-events: none; }
+/* Diagrams and Markdown are set apart from the outline around them */
+.shown.drawn { background: none; border: 1px solid var(--line); box-shadow: inset 3px 0 var(--line); }
+.row .shown.paper { position: relative; max-height: 380px; overflow: hidden; padding-bottom: 12px; }
+.shown .whole { display: none; }
+.row .shown.more .whole { display: block; position: absolute; left: 3px; right: 0; bottom: 0; padding: 34px 0 7px; color: var(--accent); font-size: 13px; line-height: 20px; font-weight: 600;
+  background: linear-gradient(transparent, var(--paper) 65%); }
+.paper { padding: 12px 18px; }
+.sheet > * { margin: 0 0 11px calc(var(--deep, 0) * 24px); }
+.sheet > :last-child { margin-bottom: 0; }
+.sheet > h1, .sheet > h2, .sheet > h3, .sheet > h4, .sheet > h5, .sheet > h6 { margin-top: 18px; font-size: 16px; line-height: 1.35; font-weight: 680; }
+.sheet > h1 { font-size: 23px; }
+.sheet > h2 { font-size: 19px; }
+.sheet > h3 { font-size: 17px; }
+.sheet > h6 { color: var(--soft); }
+.sheet > :first-child { margin-top: 0; }
+.sheet > .next { margin-top: -11px; }
+.sheet > .entry { display: flex; gap: 9px; margin-bottom: 3px; }
+.sheet > .entry + :not(.entry) { margin-top: 11px; }
+.entry .mark { flex: none; min-width: 15px; text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+.entry input { flex: none; width: 15px; height: 15px; margin: 5px 0; accent-color: var(--accent); }
+.entry.finished { color: var(--soft); }
+.sheet > blockquote { padding-left: 13px; border-left: 3px solid var(--faint); color: var(--soft); }
+.sheet > hr { margin: 18px 0; border: 0; border-top: 1px solid var(--line); }
+.sheet > pre { padding: 9px 12px; border-radius: 7px; background: var(--wash); }
+.sheet .table { overflow-x: auto; }
+.sheet table { border-collapse: collapse; font-size: 15px; }
+.sheet th, .sheet td { padding: 5px 11px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
+.sheet th { background: var(--wash); font-weight: 650; }
+.shown .tag { color: var(--soft); }
+.shown .link { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+
+/* The page of a code block: the item it is in is named over it, but not as a title */
+#place { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; margin: -6px 0 10px -5px; padding: 3px 9px 3px 6px; border-radius: 7px; color: var(--soft); font-size: 15px; }
+#place:hover { background: var(--wash); color: var(--ink); }
+#place svg { flex: none; width: 17px; height: 17px; transform: scaleY(-1); }
+#place span { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#title.sheetpage > .text { font-size: 13px; line-height: 20px; min-height: 20px; font-weight: 400; color: var(--soft); }
+#title.sheetpage > .note { padding: 9px 12px; border-radius: 7px; background: var(--wash); color: var(--ink); font: 13.5px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; tab-size: 4; }
+#title.sheetpage > .shown.paper { border: 0; box-shadow: none; padding: 6px 0; }
 .t-comment { color: var(--soft); font-style: italic; }
 .t-quoted { color: hsl(125 45% 32%); }
 .t-number { color: hsl(28 80% 38%); }

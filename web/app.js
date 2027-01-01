@@ -18,6 +18,7 @@ import { choose } from './choose.js'
 import { releases } from './releases.js'
 import { atSide, beSide, makeSide, roomy } from './side.js'
 import { drawCode } from './code.js'
+import { ink, lookOf } from './ink.js'
 import { dropOnBoard, fill, fillBoard } from './board.js'
 import { makeReminders } from './remind.js'
 import { watchForUpdates, placeBefore } from './update.js'
@@ -72,8 +73,6 @@ function target() {
 
 // ----- Drawing -----
 
-const lookOf = p => [p.tag ? 'tag' : '', p.href ? 'link' : '', ...p.kinds.filter(k => !k.startsWith('a:')).map(k => `f-${k}`)].filter(Boolean).join(' ')
-
 function paint(box, x) {
   if (box.shown === x.raw && box.textContent === fromDafny(x.text)) return
   const parts = core.pieces(x.raw).map(p => ({ ...p, look: lookOf(p) }))
@@ -83,12 +82,7 @@ function paint(box, x) {
   })
   if (!fits) {
     const at = document.activeElement === box ? caretIn(box) : null
-    box.replaceChildren(...parts.map(p => {
-      if (!p.look) return p.text
-      const e = el('span', { className: p.look, textContent: p.text })
-      if (p.href) { e.dataset.href = p.href; e.title = p.href }
-      return e
-    }))
+    box.replaceChildren(...parts.map(ink))
     if (at) setCaret(box, at[1])
   }
   box.shown = x.raw
@@ -240,13 +234,16 @@ function draw() {
       titleBox.replaceChildren(textBox('Title'), ...own ? [svg(own[1])] : [])
       titleBox.dataset.id = v.title.id
     }
-    titleBox.className = `${v.title.done ? 'done' : ''}${own ? ' system' : ''}`
+    const sheet = v.title.kind === 'code' // its text is not a title
+    titleBox.className = `${v.title.done ? 'done' : ''}${own ? ' system' : ''}${sheet ? ' sheetpage' : ''}`
+    drawPlace(sheet ? v.crumbs.at(-1) ?? null : undefined)
     paint(titleBox.firstChild, v.title)
     drawNote(titleBox, titleBox, v.title, v.cursor)
     drawCode(titleBox, v.title)
     growNotes([titleBox])
-  } else { titleBox.replaceChildren(); delete titleBox.dataset.id }
+  } else { titleBox.replaceChildren(); delete titleBox.dataset.id; drawPlace() }
 
+  const sheetIn = v.title?.kind === 'code' && v.crumbs.at(-1)
   const crumbs = [el('button', { type: 'button', className: 'home', title: 'Home', ariaLabel: 'Home', onclick: () => zoom(null) }),
     el('button', { type: 'button', className: 'version', title: 'Release notes. Beta: the app still changes and can have errors, so keep backups.',
       ariaLabel: `Version ${version}, beta, release notes`, onclick: showReleases }, el('span', { textContent: version }), el('span', { className: 'beta', textContent: 'beta' })), nameButton]
@@ -256,7 +253,7 @@ function draw() {
   }
   if (v.title) crumbs.push(el('span', { className: 'sep', textContent: '›' }))
   $('crumbs').replaceChildren(...crumbs)
-  pane.title(v.title ? `${fromDafny(v.title.text) || 'Untitled'} – Bulletproof` : 'Bulletproof')
+  pane.title(v.title ? `${fromDafny((sheetIn || v.title).text) || 'Untitled'} – Bulletproof` : 'Bulletproof')
 
   if (document.activeElement !== $('search') && $('search').value !== v.query) $('search').value = v.query
   showSearch()
@@ -264,9 +261,23 @@ function draw() {
   $('completed').classList.toggle('off', v.hideDone)
   $('completed').ariaLabel = `${v.hideDone ? 'Show' : 'Hide'} completed items`
   $('completed').title = `${$('completed').ariaLabel} (${mac ? '⌘' : 'Ctrl+'}O)`
-  $('empty').hidden = v.rows.length > 0
+  $('empty').hidden = v.rows.length > 0 || v.title?.kind === 'code' && !v.query
   $('empty').textContent = v.query ? 'Nothing matches this search.'
     : v.hideDone && core.count(state) > 0 ? 'Nothing to show. Completed items are hidden.' : 'Nothing here yet.'
+}
+
+/** Over the page of a code block: the item that it is in, and a way there. */
+function drawPlace(x) {
+  let place = $('place')
+  if (x === undefined) { place?.remove(); return }
+  if (!place) {
+    place = el('button', { type: 'button', id: 'place' }, svg('M8 4.5 3.5 9 8 13.5M4 9h7.5a5 5 0 0 1 5 5v2'), 'Part of', el('span'))
+    titleBox.before(place)
+  }
+  const name = x ? fromDafny(x.text) || 'Untitled' : 'the outline'
+  place.lastChild.textContent = name
+  place.title = `This is a part of ${x ? `“${name}”` : name}. Click to go there.`
+  place.onclick = () => zoom(x ? x.id : null)
 }
 
 /** Rows that belong to the selected items, including what is nested in them. */
@@ -412,7 +423,7 @@ function typed(box) {
   if (x && old) { old.text = x.text; old.note = x.note; old.raw = x.raw }
   if (x && box.matches('.text')) {
     if (!composing) paint(box, x)
-    if (box.parentNode === titleBox) pane.title(`${fromDafny(x.text) || 'Untitled'} – Bulletproof`)
+    if (box.parentNode === titleBox && x.kind !== 'code') pane.title(`${fromDafny(x.text) || 'Untitled'} – Bulletproof`)
   } else growNotes([box.parentNode])
   // What was typed is also in the mirrors that are on the page.
   if (v.rows.some(r => r.mirror)) draw()
@@ -588,10 +599,16 @@ function jumpDialog() {
 /** What an item can be. */
 const kinds = [
   ['Heading 1', 'h1', 'title'], ['Heading 2', 'h2', 'title'], ['Heading 3', 'h3', 'title'], ['To-do', 'todo', 'todo task checkbox'],
-  ['Numbered item', 'number', 'list ordered'], ['Quote', 'quote', ''], ['Code block', 'code', 'program'], ['Divider', 'divider', 'line'], ['Ordinary item', '', 'plain bullet'],
+  ['Numbered item', 'number', 'list ordered'], ['Quote', 'quote', ''], ['Code block', 'code', 'program'], ['Markdown note', 'markdown', 'page document'], ['Divider', 'divider', 'line'], ['Ordinary item', '', 'plain bullet'],
 ]
 /** Makes items something else. The code of a code block is its note. */
 function setKind(kind, x, y = x) {
+  if (kind === 'markdown') {
+    // The first word of a code block says what it is written in.
+    const item = shown.title?.id === x ? shown.title : shown.rows.find(r => r.id === x), text = item ? fromDafny(item.text) : ''
+    if (!/^(markdown|md)\b/i.test(text)) run(cmd.setText(x, `markdown ${text}`.trim(), 8, false), { focus: false })
+    kind = 'code'
+  }
   run(cmd.setKind(x, y, kind))
   if (kind === 'code' && x === y) run(cmd.setCursor({ id: x, field: 'note', pos: 1e9 }))
 }
@@ -1216,7 +1233,7 @@ document.addEventListener('click', e => {
   const dots = e.target.closest('.dots')
   if (dots) return rowMenu(idOf(dots), dots)
   if (!e.shiftKey && getSelection().isCollapsed) {
-    const link = e.target.closest('.text .link')
+    const link = e.target.closest('.text .link, .shown .link')
     if (link) return void (follow(link.dataset.href) || open(link.dataset.href, '_blank', 'noopener,noreferrer'))
     const tag = e.target.closest('.text .tag')
     if (tag) { $('search').value = shown.query.toLowerCase() === tag.textContent.toLowerCase() ? '' : tag.textContent; return search() }
@@ -1233,12 +1250,15 @@ document.addEventListener('focusout', e => {
 })
 document.addEventListener('click', e => {
   const box = e.target.closest('.shown')
-  if (!box || reading || !getSelection().isCollapsed) return
+  if (!box) return
+  if (e.target.closest('.whole')) return zoom(idOf(box))
+  if (reading || !getSelection().isCollapsed || e.target.closest('.link')) return
   const spot = box.querySelector('pre') && (document.caretPositionFromPoint?.(e.clientX, e.clientY) ?? document.caretRangeFromPoint?.(e.clientX, e.clientY))
   const node = spot?.offsetNode ?? spot?.startContainer, pre = node && box.querySelector('pre')
   let at = 0
   if (pre?.contains(node)) { const r = document.createRange(); r.setStart(pre, 0); r.setEnd(node, spot.offset ?? spot.startOffset); at = r.toString().length }
-  run(cmd.setCursor({ id: idOf(box), field: 'note', pos: core.toPoints(box.parentNode.querySelector('.note').value, at) }))
+  const piece = e.target.closest('.sheet > *')
+  run(cmd.setCursor({ id: idOf(box), field: 'note', pos: piece ? Number(piece.dataset.at) : core.toPoints(box.parentNode.querySelector('.note').value, at) }))
 })
 document.addEventListener('dragstart', e => { if (e.target.closest?.('#outline, #title')) e.preventDefault() })
 
@@ -1343,7 +1363,7 @@ function rowMenu(id, anchor) {
     ...(task && !task.untimed ? [{ label: 'Edit time…', act: () => editTime(id) }, { label: 'Single task or steps', act: () => run(core.timing.toggleSingle(id)) }] : []),
     ...(untimed || (task && !task.untimed) ? [{ label: untimed ? 'Use the timer here' : 'No timer here', act: () => run(core.timing.toggleUntimed(id)) }] : []),
     '-',
-    { label: 'Turn into…', act: () => openMenu(anchor, kinds.map(([label, kind]) => ({ label, checked: x.kind === kind, act: () => setKind(kind, ...t) }))) },
+    { label: 'Turn into…', act: () => openMenu(anchor, kinds.map(([label, kind]) => ({ label, checked: kind !== 'markdown' && x.kind === kind, act: () => setKind(kind, ...t) }))) },
     { label: core.isBoard(state, id) ? 'Show as a list' : 'Show as a board', act: () => toggleBoard(id) },
     ...shown.board ? [{ label: 'Move left', keys: keys('Alt+Shift+←', '⌃⇧←'), act: () => sideways(false, t) }, { label: 'Move right', keys: keys('Alt+Shift+→', '⌃⇧→'), act: () => sideways(true, t) }] : [],
     { label: 'Move up', keys: keys('Alt+Shift+↑', '⌘⇧↑'), act: () => run(cmd.moveUp(...t)) },

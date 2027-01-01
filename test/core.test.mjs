@@ -522,3 +522,30 @@ test('search operators', () => {
   assert.deepEqual(find('fresh'), ['shop', 'milk, not fresh'])
   assert.deepEqual(find('is:complete'), ['shop', 'fresh milk'])
 })
+
+test('Markdown, as others write it', () => {
+  const md = s => core.markdown(s).map(p => `${p.depth ? `${p.depth} ` : ''}${p.kind}${p.n || ''}: ${core.pieces(p.item).map(x => x.kinds.length ? `<${x.kinds.join(' ')}>${x.text}</>` : x.text).join('')}${p.note && `|${p.note}`}`)
+  assert.deepEqual(md('***both*** **a *b*** snake_case_name 2 * 3 * 4 \\*no\\* **open'),
+    ['p: <i b>both</> <b>a </><i b>b</> snake_case_name 2 * 3 * 4 *no* **open'])
+  assert.deepEqual(md('a **** b __ c'), ['p: a **** b __ c'])
+  assert.deepEqual(md('Title\n===\ntext  \nnext\\\nlast\n\nSub\n---\n# A #\n#tag'), ['h1: Title', 'p: text', 'br: next', 'br: last', 'h2: Sub', 'h1: A', 'p: #tag'])
+  assert.deepEqual(md('- a\n  more\n\n  own\n  - b\n* c\n- - -\n3) d'), ['li: a more', '1 p: own', '1 li: b', 'li: c', 'rule: ', 'ol3: d'])
+  assert.deepEqual(md('> a\n> b\n>> c\n\n~~~ py x\n# no\n\n  two\n~~~\nz'), ['quote1: a b', 'quote2: c', 'code: py x|# no\n\n  two', 'p: z'])
+  assert.deepEqual(md('``a ` b`` <https://x.org> ![pic](http://y.org/p.png "T") <br>'), ['p: <c>a ` b</> <a:https://x.org>https://x.org</> <a:http://y.org/p.png>pic</> <br>'])
+  assert.deepEqual(core.markdown('a | b\n--|--\n1 \\| 2 | `c`\n\nend').map(p => p.kind), ['table', 'p'])
+  assert.deepEqual(core.markdown('|a|b|\n|-|-|\n|1 \\| 2||')[0].table.map(l => l.map(c => core.fromDafny(c.dtor_text))), [['a', 'b'], ['1 | 2', '']])
+  for (const s of ['*a ', '[', '`a', '- x\n']) md(s.repeat(1000))
+})
+
+test('very long texts', () => {
+  const long = 'word #tag '.repeat(3000).trim(), html = '<b>bold</b> and <i>not</i> '.repeat(100)
+  for (const [plain, h] of [[long, ''], ['x'.repeat(50000), ''], [html.replace(/<.*?>/g, '').trim(), html]]) {
+    let s = paste(plain, h)
+    const raw = core.view(s).rows[0].raw
+    assert.equal(core.pieces(raw).map(p => p.text).join(''), plain)
+    s = core.load(core.save(s))
+    assert.equal(core.fromDafny(core.view(s).rows[0].text), plain)
+    s = core.step(s, cmd.setText(1, plain + '!', 1, false))
+    assert.equal(core.copy(s, core.view(s).rows[0].id, core.view(s).rows[0].id).plain.length, plain.length + 3)
+  }
+})

@@ -471,6 +471,27 @@ module Format {
         }
       }
       (if m[0].from <= i < m[0].to then [m[0].kind] else []) + KindsAt(m[1..], i)
+  } by method {
+    r := [];
+    var k := |m|;
+    while k > 0
+      invariant 0 <= k <= |m| && r == KindsAt(m[k..], i)
+    {
+      k := k - 1;
+      assert m[k..][0] == m[k] && m[k..][1..] == m[k + 1..];
+      if m[k].from <= i < m[k].to { r := [m[k].kind] + r; }
+    }
+    assert m[0..] == m;
+  }
+
+  // The first place after i where a mark begins or ends, if it is before e.
+  function NextEdge(m: seq<Mark>, i: nat, k: nat, e: nat): (r: nat)
+    requires k <= |m| && i < e
+    ensures i < r <= e
+    decreases |m| - k
+  {
+    if k == |m| then e
+    else NextEdge(m, i, k + 1, if i < m[k].from < e then m[k].from else if i < m[k].to < e then m[k].to else e)
   }
 
   datatype Piece = Piece(kind: Kind, text: string, kinds: seq<string>)
@@ -486,45 +507,45 @@ module Format {
     if |a| == 0 { assert a + b == b; } else { assert (a + b)[1..] == a[1..] + b; JoinPiecesConcat(a[1..], b); }
   }
 
-  // Splits a segment that starts at character `at` where the styles change.
-  function Split(t: string, kind: Kind, m: seq<Mark>, at: nat, a: nat, i: nat, kinds: seq<string>): (r: seq<Piece>)
-    requires a <= i <= |t|
-    ensures JoinPieces(r) == t[a..]
-    decreases |t| - i
+  lemma JoinPiecesSnoc(r: seq<Piece>, x: Piece)
+    ensures JoinPieces(r + [x]) == JoinPieces(r) + x.text
   {
-    if i == |t| then
-      if a == i then [] else
-        assert [Piece(kind, t[a..], kinds)][1..] == [];
-        [Piece(kind, t[a..], kinds)]
-    else
-      var here := KindsAt(m, at + i);
-      if here == kinds then Split(t, kind, m, at, a, i + 1, kinds)
-      else
-        var rest := Split(t, kind, m, at, i, i + 1, here);
-        if a == i then rest
-        else
-          assert ([Piece(kind, t[a..i], kinds)] + rest)[1..] == rest;
-          assert t[a..] == t[a..i] + t[i..];
-          [Piece(kind, t[a..i], kinds)] + rest
+    JoinPiecesConcat(r, [x]);
+    assert [x][1..] == [];
   }
 
-  function PiecesFrom(g: seq<Segment>, m: seq<Mark>, at: nat): (r: seq<Piece>)
-    ensures JoinPieces(r) == JoinSegments(g)
+  // Splits a segment that starts at character `at` where the styles change.
+  function Split(t: string, kind: Kind, m: seq<Mark>, at: nat, a: nat, acc: Stack<Piece>): (r: Stack<Piece>)
+    requires a <= |t|
+    ensures JoinPieces(r.Seq()) == JoinPieces(acc.Seq()) + t[a..]
+    decreases |t| - a
   {
-    if |g| == 0 then []
+    if a == |t| then acc
     else
-      var one := if |m| == 0 then [Piece(g[0].kind, g[0].text, [])] else Split(g[0].text, g[0].kind, m, at, 0, 0, []);
-      var rest := PiecesFrom(g[1..], m, at + |g[0].text|);
-      JoinPiecesConcat(one, rest);
-      assert JoinPieces(one) == g[0].text by { if |m| == 0 { assert one[1..] == []; } }
-      one + rest
+      var i := NextEdge(m, at + a, 0, at + |t|) - at;
+      var one := Piece(kind, t[a..i], KindsAt(m, at + a));
+      JoinPiecesSnoc(acc.Seq(), one);
+      assert t[a..] == t[a..i] + t[i..];
+      Split(t, kind, m, at, i, Push(acc, one))
+  }
+
+  function PiecesFrom(g: seq<Segment>, k: nat, m: seq<Mark>, at: nat, acc: Stack<Piece>): (r: seq<Piece>)
+    requires k <= |g|
+    ensures JoinPieces(r) == JoinPieces(acc.Seq()) + JoinSegments(g[k..])
+    decreases |g| - k
+  {
+    if k == |g| then acc.Seq()
+    else
+      JoinPiecesSnoc(acc.Seq(), Piece(g[k].kind, g[k].text, []));
+      assert g[k..][0] == g[k] && g[k..][1..] == g[k + 1..];
+      PiecesFrom(g, k + 1, m, at + |g[k].text|, if |m| == 0 then Push(acc, Piece(g[k].kind, g[k].text, [])) else Split(g[k].text, g[k].kind, m, at, 0, acc))
   }
 
   // Drawing a text never changes, drops or reorders any of it.
   function Pieces(x: Item): (r: seq<Piece>)
     ensures JoinPieces(r) == x.text
   {
-    PiecesFrom(Segments(x.text), MarksOf(x), 0)
+    PiecesFrom(Segments(x.text), 0, MarksOf(x), 0, Empty)
   }
 
   // ----- Reading and writing HTML -----

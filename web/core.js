@@ -1,6 +1,6 @@
 // The bridge between the browser and the application, which is generated from
 // Dafny. It only converts values: strings, numbers and options.
-import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight, Board } from './generated.js'
+import { _dafny, BigNumber, Base, Edits, Opml, Text, App, Entries, Timer, Outline, Dates, Calendar, Format, Mirror, Links, Reminders, Highlight, Board, Kinds, Markdown } from './generated.js'
 
 // Dafny's runtime joins sequences by passing every element as an argument,
 // which overflows the stack for long texts. This does the same with a loop.
@@ -191,7 +191,7 @@ const systemOf = x => {
 
 const item = x => ({
   id: x.dtor_id.toNumber(), text: x.dtor_text, note: x.dtor_note,
-  done: x.dtor_done, collapsed: x.dtor_collapsed, system: systemOf(x), board: Board.__default.IsBoard(x), raw: x,
+  done: x.dtor_done, collapsed: x.dtor_collapsed, system: systemOf(x), kind: fromDafny(Kinds.__default.KindOf(x)), board: Board.__default.IsBoard(x), raw: x,
 })
 
 /** What to draw. */
@@ -431,6 +431,16 @@ export const itemOf = (state, id) => {
 export const tokens = (code, lang) => Array.from(Highlight.__default.Tokens(toDafny(code), toDafny(lang)), t => ({
   kind: t.dtor_kind.is_Usual ? '' : t.dtor_kind.is_Comment ? 'comment' : t.dtor_kind.is_Quoted ? 'quoted' : t.dtor_kind.is_Number ? 'number' : 'word', text: fromDafny(t.dtor_text),
 }))
+
+/** The parts of a Markdown text: headings, paragraphs, entries of lists and so on. `at` is where each begins, in code points. */
+export const markdown = text => Array.from(Markdown.__default.Read(toDafny(text)), p => {
+  const x = p.dtor_item, kind = fromDafny(p.dtor_kind)
+  return {
+    kind, n: p.dtor_n.toNumber(), at: p.dtor_at.toNumber(), depth: x.dtor_depth.toNumber(), box: p.dtor_box, done: x.dtor_done, item: x, note: fromDafny(x.dtor_note), lang: fromDafny(x.dtor_text),
+    // The first line of a table has its headings, and the second one only dashes.
+    table: kind === 'table' ? fromDafny(x.dtor_note).split('\n').filter((_, i) => i !== 1).map(l => Array.from(Markdown.__default.Cells(toDafny(l)))) : null,
+  }
+})
 
 // ----- Reminders -----
 
