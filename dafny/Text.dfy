@@ -259,34 +259,45 @@ module Text {
     if |r| == 0 then "" else r[0].text + JoinSegments(r[1..])
   }
 
+  lemma JoinSegmentsSnoc(r: seq<Segment>, x: Segment)
+    ensures JoinSegments(r + [x]) == JoinSegments(r) + x.text
+  {
+    if |r| == 0 { assert r + [x] == [x]; assert [x][1..] == []; }
+    else { assert (r + [x])[1..] == r[1..] + [x]; JoinSegmentsSnoc(r[1..], x); }
+  }
+
+  // Where the next link or tag begins, or the end.
+  function NextSpecial(s: string, i: nat): (r: nat)
+    requires i <= |s|
+    ensures i <= r <= |s|
+    ensures r < |s| ==> SpecialAt(s, r).1 > r
+    decreases |s| - i
+  { if i == |s| || SpecialAt(s, i).1 > i then i else NextSpecial(s, i + 1) }
+
   // Splitting a text for display never changes, drops or reorders any of it.
   function Segments(s: string): (r: seq<Segment>)
     ensures JoinSegments(r) == s
   {
-    SegmentsFrom(s, 0, 0)
+    SegmentsFrom(s, 0, Empty)
   }
 
-  function SegmentsFrom(s: string, a: nat, i: nat): (r: seq<Segment>)
-    requires a <= i <= |s|
-    ensures JoinSegments(r) == s[a..]
-    decreases |s| - i
+  function SegmentsFrom(s: string, a: nat, acc: Stack<Segment>): (r: seq<Segment>)
+    requires a <= |s|
+    ensures JoinSegments(r) == JoinSegments(acc.Seq()) + s[a..]
+    decreases |s| - a
   {
-    if i == |s| then
-      if a == i then [] else
-        assert [Segment(Plain, s[a..])][1..] == [];
-        [Segment(Plain, s[a..])]
+    if a == |s| then acc.Seq()
     else
-      var (k, e) := SpecialAt(s, i);
-      if e > i then
-        var rest := SegmentsFrom(s, e, e);
+      var i := NextSpecial(s, a);
+      var plain := Segment(Plain, s[a..i]);
+      JoinSegmentsSnoc(acc.Seq(), plain);
+      var acc' := if a == i then acc else Push(acc, plain);
+      assert s[a..] == s[a..i] + s[i..];
+      if i == |s| then acc'.Seq()
+      else
+        var (k, e) := SpecialAt(s, i);
+        JoinSegmentsSnoc(acc'.Seq(), Segment(k, s[i..e]));
         assert s[i..] == s[i..e] + s[e..];
-        var tail := [Segment(k, s[i..e])] + rest;
-        assert JoinSegments(tail) == s[i..] by { assert tail[1..] == rest; }
-        if a == i then tail
-        else
-          assert ([Segment(Plain, s[a..i])] + tail)[1..] == tail;
-          assert s[a..] == s[a..i] + s[i..];
-          [Segment(Plain, s[a..i])] + tail
-      else SegmentsFrom(s, a, i + 1)
+        SegmentsFrom(s, e, Push(acc', Segment(k, s[i..e])))
   }
 }
