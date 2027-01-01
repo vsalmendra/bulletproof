@@ -29,6 +29,7 @@ function operations(n) {
   const first = tops[0].id, top = tops[Math.floor(tops.length / 2)].id, last = tops.at(-1).id
   const saved = core.save(s), edited = core.step(s, c.setText(id, 'new', 1, false)), named = core.step(s, t.giveRefs(id, id))
   const mirrored = core.step(named, c.mirrorTo(id, id, last, 'Inside')), timed = core.step(s, t.toggleTimed(top))
+  const many = core.step(core.step(s, t.giveRefs(first, last)), c.mirrorTo(first, last, last, 'Following'))
   const running = [t.track(top, WALL), t.begin(WALL), t.work(top)].reduce((a, x) => core.step(a, x), timed)
   const on = (state, x) => () => core.step(state, x)
   return {
@@ -41,6 +42,7 @@ function operations(n) {
     'hide completed': on(s, c.toggleHideDone()), 'set the cursor': on(s, c.setCursor({ id, field: 'text', pos: 1 })), 'select more': on(s, c.extend(true)), undo: on(edited, c.undo()),
     draw: () => core.view(s), 'draw a search': () => core.view(core.step(s, c.search('item > word7'))), copy: () => core.copy(s, first, last), 'write a backup': () => core.save(s), 'read a backup': () => core.load(saved),
     'give references': on(s, t.giveRefs(first, last)), mirror: on(named, c.mirrorTo(id, id, last, 'Inside')), 'type in an original': on(mirrored, c.setText(id, 'x', 1, false)), 'draw a mirror': () => core.view(mirrored),
+    'mirror all': on(core.step(s, t.giveRefs(first, last)), c.mirrorTo(first, last, last, 'Following')), 'type among many mirrors': on(many, c.setText(first, 'x', 1, false)), 'delete many originals': on(many, c.delete(first, last)),
     'timed list': on(s, t.toggleTimed(top)), 'single task': on(timed, t.toggleSingle(id)), 'no timer': on(timed, t.toggleUntimed(id)), track: on(s, t.track(top, WALL)), pause: on(running, t.pause(WALL + 9)), 'begin a session': on(s, t.begin(WALL)),
     'end a session': on(running, t.finish(WALL + 9)), 'start a task': on(timed, t.work(top)), 'stop a task': on(running, t.rest()), 'time passes': on(running, t.tock(60, WALL + 5)), 'reset times': on(running, t.resetTimes(top)),
     star: on(s, t.toggleStar(id)), 'star a search': on(s, t.toggleSearch('a')), 'open a day': on(s, t.openDay(20500)), 'time pane': () => core.panel(running, WALL + 9), 'times in rows': () => core.taskRows(running),
@@ -48,8 +50,8 @@ function operations(n) {
   }
 }
 
-// Takes the items times those that get a reference, see the README.
-const KNOWN = ['give references']
+// Takes the items times those that have a mirror elsewhere, see the README.
+const KNOWN = ['delete many originals']
 
 test('no command grows faster than the outline', t => {
   const [small, large] = [200, 800].map(n => Object.fromEntries(Object.entries(operations(n)).map(([name, f]) => [name, steps(f)])))

@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.26.1 (2027-01-01)
+
+- Much faster with many mirrors: typing no longer slows down, and deleting hundreds of items that have mirrors takes seconds instead of a minute. Nothing happens to your data.
+
 ## 0.26.0 (2027-01-01)
 
 - The text can be larger or smaller: choose "Text size" in the menu, or press Ctrl+Shift+. and Ctrl+Shift+, (Cmd+Shift on a Mac). Each browser keeps its own size. Nothing happens to your data.
