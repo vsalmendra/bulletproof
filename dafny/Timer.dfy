@@ -239,6 +239,58 @@ module Timer {
     decreases |c|
   {
     if |c| == 0 then d else ChangeAll(Change1(d, c[0]), c[1..])
+  } by method {
+    var k: nat := 0;
+    r := d;
+    while k < |c|
+      invariant Valid(r) && k <= |c| && ChangeAll(r, c[k..]) == ChangeAll(d, c)
+    {
+      if k + 1 < |c| && OnItem(c[k]) && OnItem(c[k + 1]) { r, k := Several(r, c, k); }
+      else {
+        assert c[k..][1..] == c[k + 1..];
+        r := Change1(r, c[k]);
+        k := k + 1;
+      }
+    }
+  }
+
+  // Changes of one item each.
+  predicate OnItem(c: Change) { c.PutKey? || c.DropKey? || c.AddTo? || c.PutText? || c.PutNote? }
+
+  // Makes the changes from k on, up to the first one of another kind, without a
+  // new outline for each. Most often they are in the order of the items, so the
+  // next item is looked for where the last one was.
+  method Several(d: Doc, c: seq<Change>, k: nat) returns (r: Doc, m: nat)
+    requires Valid(d) && k < |c| && OnItem(c[k])
+    ensures Valid(r) && k < m <= |c| && ChangeAll(r, c[m..]) == ChangeAll(d, c[k..])
+  {
+    ghost var now := d;
+    var a := new Item[|d.items|](i requires 0 <= i < |d.items| => d.items[i]);
+    assert a[..] == d.items;
+    var at: nat := 0;
+    m := k;
+    while m < |c| && OnItem(c[m])
+      invariant k <= m <= |c| && (m == k ==> OnItem(c[k])) && at <= a.Length
+      invariant Valid(now) && a[..] == now.items && now.next == d.next && |now.items| == |d.items|
+      invariant forall i :: 0 <= i < |d.items| ==> now.items[i].id == d.items[i].id
+      invariant ChangeAll(now, c[m..]) == ChangeAll(d, c[k..])
+      decreases |c| - m
+    {
+      assert c[m..][1..] == c[m + 1..];
+      var i := IndexFrom(d.items, c[m].id, at);
+      if i == |d.items| { i := IndexOf(d.items, c[m].id); }
+      assert i == IndexOf(now.items, c[m].id);
+      ghost var next := Change1(now, c[m]);
+      if i < |d.items| {
+        a[i] := Item1(a[i], c[m]);
+        at := i + 1;
+      }
+      assert a[..] == next.items;
+      now := next;
+      m := m + 1;
+    }
+    r := d.(items := seq(|d.items|, i requires 0 <= i < |d.items| && a.Length == |d.items| reads a => a[i]));
+    assert r == now;
   }
 
   function Record(t: State, c: seq<Change>): (r: State)

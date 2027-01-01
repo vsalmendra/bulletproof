@@ -169,6 +169,7 @@ Each outline can be encrypted with a password of its own, in the browser and on 
 | `Entries.dfy` | Time entries and reports | A finished entry is read back as the same interval. The shares of a report add up to the time tracked in its period, and the reports of two periods in a row add up to the report of both. The time on tasks is never more than the time tracked |
 | `Timer.dfy` | Tracking, sessions, the time on a task, and what the pane shows | No command can make the outline invalid. Undo keeps the counted time. Starting a timer starts and stops no other. Stopping one stops those below it and none above it. After the last task of a list, the time on tasks stops. A task without an answer stops at most 10 minutes after its limit, and asking for more minutes never changes the time that was counted |
 | `Links.dfy` | Links between items | "Linked from" has all items that link to one, and no others. The address of an item gives back its reference |
+| `Names.dfy` | A table to find originals in | What was put under a name is found, and nothing else changes |
 | `Size.dfy` | How large the text is | Larger and smaller always end at one of the sizes, and the way back leads to the same one |
 | `Highlight.dfy` | Colours of code | The coloured parts together are exactly the code |
 | `Markdown.dfy` | Markdown | Every text can be read. Links only go to web and mail addresses. A text that is written so that nothing in it means anything is read back as it was, without styles |
@@ -214,10 +215,9 @@ The outline is one list of items, so most commands look at every item once: n st
 | Nesting of pasted lines | Two for each line |
 | Finding an item by its number | n, and it is proved that no smaller bound holds |
 
-So nearly every command is an exception to a bound of log n, because it begins with finding an item and ends with a new list. Changing that needs another way to hold the outline, such as a balanced tree. `test/cost.test.mjs` counts the steps of all commands in the generated code at two sizes, and fails if one grows faster than the outline. These do:
+So nearly every command is an exception to a bound of log n, because it begins with finding an item and ends with a new list. Changing that needs another way to hold the outline, such as a balanced tree. `test/cost.test.mjs` counts the steps of all commands in the generated code at two sizes, and fails if one grows faster than the outline. One does: deleting many items at once that have mirrors elsewhere. For each of them a mirror takes its place, so it takes that number times n. With 400 of them among 2,000 items, that is about three seconds.
 
-- Mirrors: looking for the originals takes the number of mirrors times the number of items that have been mirrored or linked to.
-- Giving references to many items at once, for copying them as mirrors: that number times n.
+Mirrors find their originals in a table by name (`Names.dfy`), which is made once for a command. The specification still says it in the simple way, by going through all of them, and it is proved that the table gives the same.
 
 ## Security
 

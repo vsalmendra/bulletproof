@@ -1,4 +1,5 @@
 include "Tasks.dfy"
+include "Names.dfy"
 
 // Mirrors: rows that show an item which is somewhere else in the outline.
 //
@@ -14,6 +15,7 @@ module Mirror {
   import opened Tasks
   import Format
   import Dates
+  import Names
 
   // ----- Originals and mirrors -----
 
@@ -82,6 +84,53 @@ module Mirror {
   {
     if IsMirror(s[k]) then Lookup(s, os, Value(s[k], MirrorKey()), 0) else None
   }
+
+  // ----- Looking for many originals -----
+
+  // `Lookup` goes through all originals. Where that is done for every mirror, a
+  // table takes its place. It is made once, and finds the same.
+  ghost predicate Agrees(t: Names.Table, s: seq<Item>, os: seq<nat>, i: nat)
+    requires i <= |os| && Rows(s, os)
+  { forall ref: string :: ref != "" ==> Names.Get(t, ref, 0) == Lookup(s, os, ref, i) }
+
+  method Tabled(s: seq<Item>, os: seq<nat>) returns (t: Names.Table)
+    requires Rows(s, os)
+    ensures Agrees(t, s, os, 0)
+  {
+    t := Names.Nil;
+    var i: nat := |os|;
+    while i > 0
+      invariant i <= |os| && Agrees(t, s, os, i)
+    {
+      i := i - 1;
+      var name := Value(s[os[i]], RefKey());
+      forall ref: string | ref != "" ensures Names.Get(Names.Put(t, name, 0, os[i]), ref, 0) == Lookup(s, os, ref, i) {
+        Names.GetPut(t, name, 0, os[i], ref);
+      }
+      t := Names.Put(t, name, 0, os[i]);
+    }
+  }
+
+  function TargetIn(s: seq<Item>, ghost os: seq<nat>, t: Names.Table, k: nat): (r: Option<nat>)
+    requires k < |s| && Rows(s, os) && Agrees(t, s, os, 0)
+    ensures r == Target(s, os, k)
+  { if IsMirror(s[k]) then Names.Get(t, Value(s[k], MirrorKey()), 0) else None }
+
+  // The table stays right while the originals keep their references.
+  lemma AgreesStill(t: Names.Table, s: seq<Item>, q: seq<Item>, os: seq<nat>)
+    requires Rows(s, os) && Rows(q, os) && Agrees(t, s, os, 0)
+    requires forall k :: 0 <= k < |os| ==> Value(q[os[k]], RefKey()) == Value(s[os[k]], RefKey())
+    ensures Agrees(t, q, os, 0)
+  {
+    forall ref: string | ref != "" ensures Lookup(q, os, ref, 0) == Lookup(s, os, ref, 0) { StillFound(s, q, os, ref, 0); }
+  }
+
+  lemma StillFound(s: seq<Item>, q: seq<Item>, os: seq<nat>, ref: string, i: nat)
+    requires i <= |os| && Rows(s, os) && Rows(q, os)
+    requires forall k :: 0 <= k < |os| ==> Value(q[os[k]], RefKey()) == Value(s[os[k]], RefKey())
+    ensures Lookup(q, os, ref, i) == Lookup(s, os, ref, i)
+    decreases |os| - i
+  { if i < |os| { StillFound(s, q, os, ref, i + 1); } }
 
   // The row of the item that row k shows, if row k is a mirror.
   function TargetOf(s: seq<Item>, k: nat): (r: Option<nat>)
@@ -207,6 +256,16 @@ module Mirror {
       case Some(j) => WithLook(s[k], LookOf(s[j]))
   }
 
+  function SyncedIn(s: seq<Item>, ghost os: seq<nat>, t: Names.Table, k: nat): (r: Item)
+    requires k < |s| && Rows(s, os) && Clean(s) && Agrees(t, s, os, 0)
+    ensures r == Synced1(s, os, k)
+  {
+    if !IsMirror(s[k]) then s[k]
+    else match TargetIn(s, os, t, k)
+      case None => Unlinked(s[k])
+      case Some(j) => WithLook(s[k], LookOf(s[j]))
+  }
+
   // Gives every mirror what its original has. Originals do not change.
   function Sync(d: Doc): (r: Doc)
     requires Valid(d)
@@ -221,6 +280,14 @@ module Mirror {
       var r := d.(items := seq(|s|, k requires 0 <= k < |s| => Synced1(s, os, k)));
       SyncSpec(d, os, r);
       r
+  } by method {
+    var s := d.items;
+    if !AnyMirror(s, 0, |s|) { return d; }
+    var os := Originals(s, 0, []);
+    var t := Tabled(s, os);
+    var q := seq(|s|, k requires 0 <= k < |s| => SyncedIn(s, os, t, k));
+    assert q == seq(|s|, k requires 0 <= k < |s| => Synced1(s, os, k));
+    return d.(items := q);
   }
 
   lemma SyncSpec(d: Doc, os: seq<nat>, r: Doc)
@@ -280,6 +347,27 @@ module Mirror {
           if o < |before| && p < |before| && LookOf(before[o]) != LookOf(s[k]) && LookOf(before[p]) == LookOf(s[j])
           then Push(before, SetItem(d, j, WithLook(s[j], LookOf(s[k]))), os, k + 1)
           else Push(before, d, os, k + 1)
+  } by method {
+    var t := Tabled(d.items, os);
+    var i: nat := k;
+    r := d;
+    while i < |r.items|
+      invariant Valid(r) && i <= |r.items| && Rows(r.items, os) && Agrees(t, r.items, os, 0)
+      invariant Push(before, r, os, i) == Push(before, d, os, k)
+      decreases |r.items| - i
+    {
+      var s := r.items;
+      var j := TargetIn(s, os, t, i);
+      if j.Some? && LookOf(s[i]) != LookOf(s[j.value]) {
+        var o, p := IndexOf(before, s[i].id), IndexOf(before, s[j.value].id);
+        if o < |before| && p < |before| && LookOf(before[o]) != LookOf(s[i]) && LookOf(before[p]) == LookOf(s[j.value]) {
+          r := SetItem(r, j.value, WithLook(s[j.value], LookOf(s[i])));
+          KeysDiffer();
+          AgreesStill(t, s, r.items, os);
+        }
+      }
+      i := i + 1;
+    }
   }
 
   // Items that were put under a mirror become children of its original. If the
@@ -341,6 +429,19 @@ module Mirror {
       case Some(j) => Lost(before, was, s, os, k + 1, if best.Some? && best.value.0 <= j then best else Some((j, k)))
   }
 
+  function LostIn(before: seq<Item>, ghost was: seq<nat>, tw: Names.Table, s: seq<Item>, ghost os: seq<nat>, t: Names.Table, k: nat, best: Option<(nat, nat)>): (r: Option<(nat, nat)>)
+    requires Rows(before, was) && Rows(s, os) && k <= |s| && Agrees(tw, before, was, 0) && Agrees(t, s, os, 0)
+    requires best.Some? ==> best.value.0 < |before| && best.value.1 < |s|
+    ensures r == Lost(before, was, s, os, k, best)
+    decreases |s| - k
+  {
+    if k == |s| then best
+    else if !IsMirror(s[k]) || TargetIn(s, os, t, k).Some? then LostIn(before, was, tw, s, os, t, k + 1, best)
+    else match Names.Get(tw, Value(s[k], MirrorKey()), 0)
+      case None => LostIn(before, was, tw, s, os, t, k + 1, best)
+      case Some(j) => LostIn(before, was, tw, s, os, t, k + 1, if best.Some? && best.value.0 <= j then best else Some((j, k)))
+  }
+
   // When an original is deleted and a mirror of it is left, that mirror takes
   // its place, with everything that was nested under it.
   function Promote(before: Doc, d: Doc, tries: nat): (r: Doc)
@@ -354,6 +455,21 @@ module Mirror {
     else match Lost(before.items, Originals(before.items, 0, []), s, os, 0, None)
       case None => d
       case Some((j, k)) => Promote(before, TakePlace(before, d, j, k), tries - 1)
+  } by method {
+    var was := Originals(before.items, 0, []);
+    var tw := Tabled(before.items, was);
+    var n: nat := tries;
+    r := d;
+    while n > 0
+      invariant Valid(r) && n <= tries && Promote(before, r, n) == Promote(before, d, tries)
+    {
+      var os := Originals(r.items, 0, []);
+      var t := Tabled(r.items, os);
+      match LostIn(before.items, was, tw, r.items, os, t, 0, None)
+      case None => return r;
+      case Some(at) => r := TakePlace(before, r, at.0, at.1);
+      n := n - 1;
+    }
   }
 
   function TakePlace(before: Doc, d: Doc, j: nat, k: nat): (r: Doc)
