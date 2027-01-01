@@ -1604,7 +1604,7 @@ function showMark() {
   const problem = {
     'sign-in': 'Google Drive needs your approval again.', offline: 'Google Drive cannot be reached.',
     problem: `Google Drive: ${message}`, gone: 'The folder of this outline was deleted from Google Drive.',
-    locked: message, readable: message,
+    locked: message, readable: message, old: message,
   }[state]
   button.dataset.mark = waits ? 'dots' : { saved: 'check', offline: 'away', busy: '' }[state] ?? (problem ? 'alert' : '')
   button.title = problem ? `${problem} ${waits ? 'New changes are saved in this browser, and wait to be saved there.' : 'There are no new changes in this browser.'}`
@@ -1626,9 +1626,9 @@ function showDriveState() {
   button.hidden = !on
   showGate(!on)
   if (!on) return
-  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved', gone: 'Deleted', locked: 'Locked', readable: 'Not saved' }[state] ?? ''
+  const text = { 'sign-in': 'Reconnect', offline: 'Offline', problem: 'Not saved', gone: 'Deleted', locked: 'Locked', readable: 'Not saved', old: 'Not saved' }[state] ?? ''
   $('drivetext').textContent = text
-  button.classList.toggle('warn', ['sign-in', 'problem', 'gone', 'locked', 'readable'].includes(state))
+  button.classList.toggle('warn', ['sign-in', 'problem', 'gone', 'locked', 'readable', 'old'].includes(state))
   showMark()
   if (state === 'gone') {
     notice('gone', `The folder of “${outlines.current.name}” was deleted from Google Drive. What is here is the copy in this browser, and changes are not saved to Google Drive.`,
@@ -1637,6 +1637,10 @@ function showDriveState() {
   if (state === 'locked') notice('locked', 'This outline is encrypted on Google Drive. Unlock it to go on saving there.', [['Unlock', () => locking.unlock().catch(failed)]])
   else if (state === 'readable') notice('locked', 'Encryption was turned off for this outline on Google Drive. Until you agree, changes are only saved in this browser.', [['Look at this', locking.acceptReadable]])
   else clearNotice('locked')
+  if (state === 'old') {
+    notice('old', `Google Drive has an older state of “${outlines.current.name}” than this browser. Files there were deleted, or old ones were put back. Nothing is missing here. If you did not do that, check who can use your Google account.`,
+      [['Save it there again', () => drive.repair().catch(failed)], ['Download it', () => { download(); showDriveState() }]])
+  } else clearNotice('old')
   if (state === 'sign-in' && !at && !outlines.current.make && blank()) {
     notice('empty', 'This outline has not been read from Google Drive yet.', [['Reconnect', connectDrive]])
   } else clearNotice('empty')

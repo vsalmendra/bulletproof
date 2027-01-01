@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.24.0 (2027-01-01)
+
+- The app tells you when Google Drive has an older state of an outline than your browser, such as after someone deleted files there, and offers to save everything again. Nothing happens to your data.
+
 ## 0.23.0 (2027-01-01)
 
 - The name of an encrypted outline can be hidden from Google: choose "Hide the name on Google Drive" in the menu. Nothing changes until you do.

@@ -155,6 +155,31 @@ module Sync {
     }
   }
 
+  // Whether the files do not have everything up to `have`, which this device
+  // knows: a new device could not get it from there. Then files were deleted, or
+  // old ones were put back.
+  method Older(s: seq<File>, have: nat) returns (less: bool)
+    ensures less <==> forall top: nat :: top >= have ==> !Complete(s, top)
+  {
+    var c := NewestWhole(s, 0);
+    if c >= have {
+      assert From(s, c, c);
+      assert Complete(s, c);
+      return false;
+    }
+    var b := Unbroken(s, c, have);
+    if b { assert From(s, c, have); assert Complete(s, have); }
+    else {
+      forall top: nat | top >= have ensures !Complete(s, top) {
+        if Complete(s, top) {
+          var d: nat :| d <= top && From(s, d, top);
+          assert d <= c;
+        }
+      }
+    }
+    return !b;
+  }
+
   // The numbers that more than one file has. Google should not let that happen,
   // and if it does, a device may have read only one of them.
   method Twice(s: seq<File>) returns (r: seq<nat>)

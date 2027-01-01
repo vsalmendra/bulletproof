@@ -267,6 +267,33 @@ test('checkpoints are written, and old files are removed', async ({ browser }) =
   await shows(three, ['a600!'])
 })
 
+test('an older state on Google Drive is noticed, and saved again', async ({ browser }) => {
+  const page = await device(browser)
+  await connect(page)
+  await write(page, 'one')
+  await saveNow(page)
+  await isSaved(page)
+  await type(page, 'one', ' two')
+  await saveNow(page)
+  await isSaved(page)
+  const count = () => names(drive).filter(n => n.startsWith('change')).length
+  await expect.poll(count).toBeGreaterThan(1)
+  // Someone deletes the last change.
+  const last = drive.all.at(-1)
+  drive.files.delete(last.id)
+  await page.clock.install()
+  await page.reload()
+  await expect.poll(async () => { await page.clock.fastForward(31000); return page.locator('#notices').textContent() }, { timeout: 20000 }).toContain('Google Drive has an older state')
+  await shows(page, ['one two'])
+  await page.getByRole('button', { name: 'Save it there again' }).click()
+  await expect(page.locator('#notices')).not.toContainText('older state')
+  await isSaved(page)
+  expect(names(drive).some(n => n.startsWith('checkpoint'))).toBe(true)
+  const two = await device(browser)
+  await connect(two)
+  await shows(two, ['one two'])
+})
+
 test('a large outline', async ({ browser }) => {
   const page = await device(browser)
   await connect(page)
