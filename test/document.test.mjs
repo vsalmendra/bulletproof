@@ -156,3 +156,11 @@ test('styles are written so that they are read back, and the text always is', ()
     assert.equal(text(rows(paste(out + '\n\n# end\n'))[0].text), t, out)
   }
 })
+
+test('very long texts', () => {
+  const many = '\n'.repeat(6000), long = 'x *y* `z` '.repeat(700)
+  assert.equal(rows(paste(`a${many}b`)).length, 2)
+  for (const c of ['#', '-', '`', '*', '[', '>', '|', '-|', '\\', '1']) assert.ok(rows(paste(`# a\n${c.repeat(6000)}\n\n${c} b`)).length)
+  const s = paste(`# a\n${long}\n\n\`\`\`\n${many}x\n\`\`\``)
+  assert.equal(core.pageMarkdown(paste(core.pageMarkdown(s))), core.pageMarkdown(s))
+})

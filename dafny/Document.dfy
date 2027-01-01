@@ -84,13 +84,24 @@ module Document {
     Paste.LevelNesting(raw, i, j);
   }
 
+  // Whether some line begins as a heading, code or a table may. This is quick,
+  // so that other long texts are not read twice.
+  predicate Hints(s: string, i: nat)
+    requires i <= |s|
+    decreases |s| - i
+  {
+    var a := SkipBlank(s, i);
+    if a < |s| && (s[a] in "#`~=|:" || StartsAt(s, a, "--") || StartsAt(s, a, "-|")) then true
+    else var j := Paste.LineEnd(s, i); if j == |s| then false else Hints(s, j + 1)
+  }
+
   // What is pasted. Only a text that no other application gives a better form is
   // read as Markdown.
   function Parse(own: string, html: string, plain: string): (r: Paste.Pasted)
     ensures Paste.GoodPaste(r)
   {
     var formed := Paste.Has(html, "<li") || Paste.Has(html, "<h1") || Paste.Has(html, "<h2") || Paste.Has(html, "<h3");
-    var p := if own == "" && !formed && Paste.LineEnd(plain, SkipBlank(plain, 0)) < |plain| then Markdown.Parts(plain) else [];
+    var p := if own == "" && !formed && Paste.LineEnd(plain, SkipBlank(plain, 0)) < |plain| && Hints(plain, 0) then Markdown.Parts(plain) else [];
     if IsDocument(p) then Import(p) else Paste.Parse(own, html, plain)
   }
 

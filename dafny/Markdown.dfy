@@ -281,7 +281,7 @@ module Markdown {
   predicate Ruled(s: string, i: nat, c: char, n: nat)
     requires i <= |s|
     decreases |s| - i
-  { if i == |s| then n >= 3 else (s[i] == c || IsBlank(s[i])) && Ruled(s, i + 1, c, if s[i] == c then n + 1 else n) }
+  { if i == |s| then n >= 3 else if s[i] != c && !IsBlank(s[i]) then false else Ruled(s, i + 1, c, if s[i] == c then n + 1 else n) }
 
   // Whether a line only has characters of a table's second line.
   predicate Dashes(s: string) { '-' in s && '|' in s && forall i :: 0 <= i < |s| ==> s[i] in "|-: \t" }
