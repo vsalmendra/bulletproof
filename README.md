@@ -217,6 +217,10 @@ So nearly every command is an exception to a bound of log n, because it begins w
 - Mirrors: looking for the originals takes the number of mirrors times the number of items that have been mirrored or linked to.
 - Giving references to many items at once, for copying them as mirrors: that number times n.
 
+## Security
+
+[`SECURITY.md`](SECURITY.md) says what the app protects and what it does not, how to report a problem in private, and how to check that the site is what this code gives.
+
 ## Working on it
 
 You need [Dafny 4.11](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0) and Node 22.

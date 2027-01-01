@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.24.1 (2027-01-01)
+
+- Behind the scenes: the project has a page about security, and anyone can check that the app online is what the public code gives.
+
 ## 0.24.0 (2027-01-01)
 
 - The app tells you when Google Drive has an older state of an outline than your browser, such as after someone deleted files there, and offers to save everything again. Nothing happens to your data.
