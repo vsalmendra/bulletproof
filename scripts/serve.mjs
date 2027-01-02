@@ -15,7 +15,7 @@ createServer(async (req, res) => {
   try {
     if (!file.startsWith(dist + path.sep)) throw new Error('outside')
     const body = await readFile(file)
-    res.writeHead(200, { 'content-type': (types[path.extname(file)] ?? 'application/octet-stream') + '; charset=utf-8', 'cache-control': 'no-store' })
+    res.writeHead(200, { 'content-type': (types[path.extname(file)] ?? 'application/octet-stream') + '; charset=utf-8', 'cache-control': 'no-store', 'access-control-allow-origin': '*' })
     res.end(body)
   } catch {
     res.writeHead(404).end('Not found')

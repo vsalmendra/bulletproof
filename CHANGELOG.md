@@ -2,6 +2,10 @@
 
 What changed in each version of Bulletproof, newest first. The app shows these notes when you click the version next to its logo. [CONTRIBUTING.md](CONTRIBUTING.md) says how to add one.
 
+## 0.26.2 (2027-01-02)
+
+- Behind the scenes: a trial of the app in a sandbox, on a page of its own. Your outlines are not part of it, and nothing happens to your data.
+
 ## 0.26.1 (2027-01-01)
 
 - Much faster with many mirrors: typing no longer slows down, and deleting hundreds of items that have mirrors takes seconds instead of a minute. Nothing happens to your data.
