@@ -223,6 +223,8 @@ Mirrors find their originals in a table by name (`Names.dfy`), which is made onc
 
 [`SECURITY.md`](SECURITY.md) says what the app protects and what it does not, how to report a problem in private, and how to check that the site is what this code gives.
 
+`trial.html` is a trial, and no page links to it: the whole app in a sandbox that has no storage and no network. It starts with an empty outline and keeps nothing. It shows if the app could work like this everywhere, and how fast typing is there.
+
 ## Working on it
 
 You need [Dafny 4.11](https://github.com/dafny-lang/dafny/releases/tag/v4.11.0) and Node 22.

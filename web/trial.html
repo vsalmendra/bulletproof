@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<!-- The frame has no other rules for where it can go than these. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Bulletproof in a sandbox: a trial</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="trial.css">
+</head>
+<body>
+<p id="bar"><strong>Trial.</strong> <span>Nothing here is kept.</span> <span id="speed" role="status">Type to measure</span> <button id="fill" type="button">Add 4,000 items</button></p>
+<iframe id="frame" title="Bulletproof" sandbox="allow-scripts" src="trial-frame.html"></iframe>
+<script type="module" src="trial.js"></script>
+</body>
+</html>

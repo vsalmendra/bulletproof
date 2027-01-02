@@ -61,6 +61,12 @@ const page = readFileSync(at('dist/index.html'), 'utf8')
 const mark = '<meta name="version" content="">'
 if (!page.includes(mark)) throw new Error('index.html has no place for the version')
 writeFileSync(at('dist/index.html'), page.replace(mark, mark.replace('""', `"${version}"`)))
+// The trial of the app in a sandbox is the same page, with other rules: no
+// network at all, and something in memory instead of the storage.
+const rules = /(<meta http-equiv="Content-Security-Policy" content=")[^"]*/, app = '<script type="module" src="app.js">'
+if (!rules.test(page) || !page.includes(app)) throw new Error('index.html has changed, so the trial cannot be made from it')
+writeFileSync(at('dist/trial-frame.html'), page.replace(rules, "$1default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; connect-src 'none'; base-uri 'none'; form-action 'none'")
+  .replace('<link rel="manifest" href="manifest.webmanifest">\n', '').replace(app, `<script type="module" src="trial-frame.js"></script>\n${app}`))
 const all = Object.entries(hashes()), part = later => Object.fromEntries(all.filter(([f]) => LATER.includes(f) === later))
 writeFileSync(at('dist/version.json'), JSON.stringify({ version, files: part(false), later: part(true) }, null, 1))
 writeFileSync(at('dist/.nojekyll'), '')

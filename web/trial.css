@@ -1,0 +1,6 @@
+html, body { height: 100%; margin: 0; }
+body { display: flex; flex-direction: column; font: 14px/20px system-ui, sans-serif; background: light-dark(#fff, #191d1f); color: light-dark(#23292c, #dfe4e5); }
+#bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin: 0; padding: 4px 12px; background: light-dark(#fdf3d8, #3b3420); }
+#speed { font-variant-numeric: tabular-nums; }
+button { min-height: 32px; margin-left: auto; padding: 0 10px; border: 0; border-radius: 6px; background: rgb(128 128 128 / .2); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+iframe { flex: 1; min-height: 0; width: 100%; border: 0; }
